@@ -421,7 +421,7 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Sample Clip
+            Sample Video
           </button>
           <button
             onClick={() => onSourceModeChange('webcam')}
