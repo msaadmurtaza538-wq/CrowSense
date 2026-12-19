@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertEvent, FaceTrack } from '../types/crowdsense';
 import { EXPRESSION_COLORS } from '../utils/simulator';
-import { SurfaceCard } from './MotionPrimitives';
+import { LivePulseDot, SurfaceCard } from './MotionPrimitives';
 
 interface LiveEventFeedProps {
   alerts: AlertEvent[];
@@ -37,6 +37,10 @@ export const LiveEventFeed: React.FC<LiveEventFeedProps> = ({ alerts, tracks }) 
             Tracks ({tracks.length})
           </button>
         </div>
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <LivePulseDot color="indigo" />
+          <span>Stream</span>
+        </span>
       </div>
 
       {/* Tab Content */}

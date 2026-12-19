@@ -19,7 +19,7 @@ import {
   ZoneSummary,
 } from '../types/crowdsense';
 import { EXPRESSION_COLORS } from '../utils/simulator';
-import { SurfaceCard } from './MotionPrimitives';
+import { LivePulseDot, SurfaceCard } from './MotionPrimitives';
 
 interface AnalyticsPanelProps {
   trend: MoodTrendPoint[];
@@ -56,8 +56,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       {/* Left: Mood & Attention Trend */}
       <SurfaceCard className="lg:col-span-7 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h3 className="text-sm font-semibold text-slate-900">
-            Mood &amp; Attention Trend
+          <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-2">
+            <LivePulseDot color="sky" />
+            <span>Mood &amp; Attention Trend</span>
           </h3>
           <div className="flex items-center gap-3.5 text-[11px] font-medium">
             <span className="flex items-center gap-1.5 text-slate-600">
