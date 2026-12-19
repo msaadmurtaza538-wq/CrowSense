@@ -22,6 +22,13 @@ export default {
         'scan-wave': 'scanWave 3.6s ease-in-out infinite',
         'gradient-x': 'gradientX 5s ease infinite',
         'float-gentle': 'floatGentle 3.2s ease-in-out infinite',
+        'sheen': 'sheen 2.6s ease-in-out infinite',
+        'eq-1': 'eqBar 0.9s ease-in-out infinite',
+        'eq-2': 'eqBar 0.75s ease-in-out 0.15s infinite',
+        'eq-3': 'eqBar 1.05s ease-in-out 0.3s infinite',
+        'eq-4': 'eqBar 0.85s ease-in-out 0.45s infinite',
+        'grid-drift': 'gridDrift 18s linear infinite',
+        'beam-sweep': 'beamSweep 14s ease-in-out infinite',
       },
       keyframes: {
         orbFloat: {
@@ -59,6 +66,23 @@ export default {
         floatGentle: {
           '0%, 100%': { transform: 'translateY(0px)' },
           '50%': { transform: 'translateY(-3px)' },
+        },
+        sheen: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(220%)' },
+        },
+        eqBar: {
+          '0%, 100%': { transform: 'scaleY(0.32)' },
+          '50%': { transform: 'scaleY(1)' },
+        },
+        gridDrift: {
+          '0%': { transform: 'translate3d(0px, 0px, 0)' },
+          '100%': { transform: 'translate3d(26px, 26px, 0)' },
+        },
+        beamSweep: {
+          '0%': { transform: 'translateX(-40%) rotate(12deg)', opacity: '0.25' },
+          '50%': { transform: 'translateX(190%) rotate(12deg)', opacity: '0.65' },
+          '100%': { transform: 'translateX(-40%) rotate(12deg)', opacity: '0.25' },
         },
       },
     },
