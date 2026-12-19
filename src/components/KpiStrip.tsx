@@ -1,7 +1,7 @@
 import React from 'react';
 import { Eye, Gauge, Smile, Users } from 'lucide-react';
 import { AggregateMetrics, ProductContext } from '../types/crowdsense';
-import { AnimatedNumber, SurfaceCard } from './MotionPrimitives';
+import { AnimatedNumber, AnimatedProgressBar, SurfaceCard } from './MotionPrimitives';
 
 interface KpiStripProps {
   metrics: AggregateMetrics;
@@ -41,6 +41,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ metrics, context }) => {
             {metrics.uniqueImpressions} total
           </span>
         </div>
+        <AnimatedProgressBar
+          percent={Math.min(100, (metrics.activeTracks / Math.max(1, metrics.uniqueImpressions, 12)) * 100)}
+          gradientClass="from-sky-500 to-cyan-400"
+          className="mt-3"
+        />
       </SurfaceCard>
 
       <SurfaceCard tilt className="p-4 animate-pop-in stagger-2 group">
@@ -58,6 +63,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ metrics, context }) => {
           />
           <span className="text-xs text-slate-500">Facing screen</span>
         </div>
+        <AnimatedProgressBar
+          percent={metrics.attentionIndex}
+          gradientClass="from-indigo-600 to-sky-500"
+          className="mt-3"
+        />
       </SurfaceCard>
 
       <SurfaceCard tilt className="p-4 animate-pop-in stagger-3 group">
@@ -79,6 +89,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ metrics, context }) => {
             {statusBadge.label}
           </span>
         </div>
+        <AnimatedProgressBar
+          percent={metrics.engagementScore}
+          gradientClass="from-violet-600 via-indigo-500 to-sky-400"
+          className="mt-3"
+        />
       </SurfaceCard>
 
       <SurfaceCard tilt className="p-4 animate-pop-in stagger-4 group">
@@ -106,6 +121,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ metrics, context }) => {
             {metrics.fps} FPS
           </span>
         </div>
+        <AnimatedProgressBar
+          percent={Math.max(5, Math.min(100, (metrics.netValence + 100) / 2))}
+          gradientClass={valencePositive ? 'from-emerald-500 to-teal-400' : 'from-rose-500 to-amber-400'}
+          className="mt-3"
+        />
       </SurfaceCard>
     </div>
   );

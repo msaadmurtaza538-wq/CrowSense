@@ -2,6 +2,7 @@ import React from 'react';
 import { CircleDot, Pause, Play, ScanFace, Square } from 'lucide-react';
 import { NavTab, ProductContext } from '../types/crowdsense';
 import { CONTEXT_CONFIGS } from '../utils/simulator';
+import { LiveTelemetryWave } from './MotionPrimitives';
 
 interface TopBarProps {
   context: ProductContext;
@@ -117,18 +118,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={onToggleStream}
             title={isStreaming ? 'Pause feed' : 'Resume feed'}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all"
           >
+            <LiveTelemetryWave active={isStreaming} />
+            <span>{isStreaming ? 'Live' : 'Paused'}</span>
             {isStreaming ? (
-              <>
-                <Pause className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden md:inline">Pause</span>
-              </>
+              <Pause className="w-3 h-3 text-slate-400" />
             ) : (
-              <>
-                <Play className="w-3.5 h-3.5 text-amber-600" />
-                <span className="hidden md:inline">Resume</span>
-              </>
+              <Play className="w-3 h-3 text-indigo-600" />
             )}
           </button>
         </div>
