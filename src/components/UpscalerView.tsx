@@ -1,13 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Cpu,
-  Download,
-  ImagePlus,
-  Layers,
-  SlidersHorizontal,
-  Wand2,
-  Zap,
-} from 'lucide-react';
+import { Download, ImagePlus, Wand2 } from 'lucide-react';
 import {
   generateLowResSampleDataUrl,
   runUpscale,
@@ -15,6 +7,7 @@ import {
   UpscaleMethod,
   UpscaleResult,
 } from '../utils/upscaleEngine';
+import { SurfaceCard } from './MotionPrimitives';
 
 export const UpscalerView: React.FC = () => {
   const [sourceUrl, setSourceUrl] = useState<string>(() =>
@@ -26,7 +19,7 @@ export const UpscalerView: React.FC = () => {
   });
   const [method, setMethod] = useState<UpscaleMethod>('esrgan');
   const [scale, setScale] = useState<ScaleFactor>(4);
-  const [enableClahe, setEnableClahe] = useState<boolean>(true);
+  const [enhanceLighting, setEnhanceLighting] = useState<boolean>(true);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
   const [result, setResult] = useState<UpscaleResult | null>(null);
@@ -71,12 +64,12 @@ export const UpscalerView: React.FC = () => {
         imageSrc: sourceUrl,
         method,
         scale,
-        enableClahe,
+        enableClahe: enhanceLighting,
         onProgress: setProgress,
       });
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upscale image.');
+      setError(err instanceof Error ? err.message : 'Failed to enhance image.');
     } finally {
       setIsProcessing(false);
     }
@@ -86,29 +79,18 @@ export const UpscalerView: React.FC = () => {
     if (!result) return;
     const a = document.createElement('a');
     a.href = result.dataUrl;
-    a.download = `crowdsense-upscaled-${scale}x.png`;
+    a.download = `enhanced-${scale}x.png`;
     a.click();
   };
 
-  const sharpnessGain =
-    result && result.sharpnessBefore > 0
-      ? Math.round(
-          ((result.sharpnessAfter - result.sharpnessBefore) /
-            result.sharpnessBefore) *
-            100
-        )
-      : 0;
-
   return (
-    <div className="space-y-4">
-      {/* Top Action Strip */}
-      <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 p-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      {/* Header */}
+      <SurfaceCard className="p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-100">
-            Face Crop &amp; Frame Super-Resolution (ESRGAN + CLAHE)
-          </h2>
-          <p className="text-xs text-slate-400">
-            Enhance low-resolution security camera crops (&lt;20×20px quality gate) with Neural ESRGAN-Slim or Lanczos-3 + CLAHE
+          <h2 className="text-sm font-semibold text-slate-900">Image Upscaler</h2>
+          <p className="text-xs text-slate-500">
+            Upload a blurry or low-resolution photo to sharpen and enlarge it (2× or 4×).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -117,13 +99,13 @@ export const UpscalerView: React.FC = () => {
               setSourceUrl(generateLowResSampleDataUrl());
               setResult(null);
             }}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition-all"
+            className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 transition-colors"
           >
-            Load 64×64 Sample
+            Try Sample
           </button>
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-medium text-cyan-300 transition-all"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-500 hover:from-indigo-500 hover:to-sky-400 text-white text-xs font-medium shadow-sm transition-all"
           >
             <ImagePlus className="w-3.5 h-3.5" />
             <span>Upload Image</span>
@@ -136,191 +118,100 @@ export const UpscalerView: React.FC = () => {
             className="hidden"
           />
         </div>
-      </div>
+      </SurfaceCard>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Controls (4 cols) */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 p-5 space-y-5">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-white">
-                Super-Resolution Pipeline
-              </h3>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-slate-300">
-                Upscaling Engine
-              </label>
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  onClick={() => setMethod('esrgan')}
-                  className={`text-left p-3 rounded-lg border transition-all ${
-                    method === 'esrgan'
-                      ? 'bg-cyan-500/10 border-cyan-500/45 text-white'
-                      : 'bg-[#090E17] border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold flex items-center gap-1.5">
-                      <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                      Neural ESRGAN-Slim (TensorFlow.js)
-                    </span>
-                    <span className="text-[10px] font-mono text-cyan-300">
-                      AI SR
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Deep CNN super-resolution for reconstructing facial edges.
-                  </p>
-                </button>
-
-                <button
-                  onClick={() => setMethod('lanczos-clahe')}
-                  className={`text-left p-3 rounded-lg border transition-all ${
-                    method === 'lanczos-clahe'
-                      ? 'bg-indigo-500/10 border-indigo-500/45 text-white'
-                      : 'bg-[#090E17] border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold flex items-center gap-1.5">
-                      <Zap className="w-3.5 h-3.5 text-indigo-400" />
-                      Lanczos-3 + Unsharp Mask
-                    </span>
-                    <span className="text-[10px] font-mono text-indigo-300">
-                      FAST DSP
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Ultra-fast mathematical resampling for real-time edge frames.
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-slate-300">
-                Upscale Factor
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {([2, 4] as ScaleFactor[]).map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setScale(s)}
-                    className={`py-2 rounded-lg text-xs font-mono font-semibold border transition-all ${
-                      scale === s
-                        ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-300'
-                        : 'bg-[#090E17] border-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {s}× ({sourceDims.w * s}×{sourceDims.h * s})
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between p-3 rounded-lg bg-[#090E17] border border-slate-800/90">
-              <div>
-                <div className="text-xs font-medium text-slate-200">
-                  CLAHE Lighting Normalization
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  Low-light contrast enhancement
-                </div>
-              </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Controls */}
+        <SurfaceCard className="lg:col-span-4 p-5 space-y-5 h-fit">
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Mode
+            </label>
+            <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => setEnableClahe((v) => !v)}
-                className={`w-10 h-5 rounded-full transition-colors p-0.5 ${
-                  enableClahe ? 'bg-emerald-500' : 'bg-slate-700'
+                onClick={() => setMethod('esrgan')}
+                className={`py-2 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                  method === 'esrgan'
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <div
-                  className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                    enableClahe ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
+                AI Enhance
+              </button>
+              <button
+                onClick={() => setMethod('lanczos-clahe')}
+                className={`py-2 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                  method === 'lanczos-clahe'
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Fast Sharpen
               </button>
             </div>
-
-            <button
-              onClick={handleUpscale}
-              disabled={isProcessing}
-              className="w-full py-2.5 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 disabled:opacity-50 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-all"
-            >
-              <Wand2 className="w-4 h-4" />
-              <span>
-                {isProcessing
-                  ? `Upscaling... ${progress}%`
-                  : `Run ${scale}× Real Upscale`}
-              </span>
-            </button>
-
-            {error && (
-              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-                {error}
-              </div>
-            )}
           </div>
 
-          <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Layers className="w-4 h-4 text-emerald-400" />
-              <span>Resolution &amp; Sharpness Metrics</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="p-2.5 rounded-lg bg-[#090E17] border border-slate-800">
-                <div className="text-[10px] text-slate-400">Input Size</div>
-                <div className="font-mono font-semibold text-slate-200 mt-0.5 tabular-nums">
-                  {sourceDims.w} × {sourceDims.h} px
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#090E17] border border-slate-800">
-                <div className="text-[10px] text-slate-400">Output Size</div>
-                <div className="font-mono font-semibold text-cyan-300 mt-0.5 tabular-nums">
-                  {result
-                    ? `${result.width} × ${result.height} px`
-                    : `${sourceDims.w * scale} × ${sourceDims.h * scale} px`}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#090E17] border border-slate-800">
-                <div className="text-[10px] text-slate-400">Laplacian Sharpness</div>
-                <div className="font-mono font-semibold text-emerald-300 mt-0.5 tabular-nums">
-                  {result
-                    ? `${result.sharpnessBefore} → ${result.sharpnessAfter} (${
-                        sharpnessGain >= 0 ? `+${sharpnessGain}%` : `${sharpnessGain}%`
-                      })`
-                    : '—'}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#090E17] border border-slate-800">
-                <div className="text-[10px] text-slate-400">Inference Time</div>
-                <div className="font-mono font-semibold text-slate-200 mt-0.5 tabular-nums">
-                  {result ? `${result.durationMs} ms` : '—'}
-                </div>
-              </div>
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Size Multiplier
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {([2, 4] as ScaleFactor[]).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setScale(s)}
+                  className={`py-2 rounded-lg text-xs font-mono font-medium border transition-colors ${
+                    scale === s
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {s}× ({sourceDims.w * s}×{sourceDims.h * s})
+                </button>
+              ))}
             </div>
           </div>
-        </div>
 
-        {/* Comparison Stage (8 cols) */}
-        <div className="lg:col-span-8 rounded-xl bg-[#0D131F] border border-slate-800/90 overflow-hidden flex flex-col">
-          <div className="px-4 py-3 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 bg-[#0A0F1A]">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-100">
-                Before / After Comparison
-              </span>
-              {result && (
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-cyan-300 border border-slate-700">
-                  {result.methodUsed}
-                </span>
-              )}
-            </div>
+          <label className="flex items-center justify-between p-3 rounded-lg bg-slate-50 border border-slate-200/80 cursor-pointer">
+            <span className="text-xs font-medium text-slate-700">
+              Auto-enhance lighting
+            </span>
+            <input
+              type="checkbox"
+              checked={enhanceLighting}
+              onChange={(e) => setEnhanceLighting(e.target.checked)}
+              className="accent-indigo-600 w-4 h-4"
+            />
+          </label>
+
+          <button
+            onClick={handleUpscale}
+            disabled={isProcessing}
+            className="w-full py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-500 hover:from-indigo-500 hover:to-sky-400 disabled:opacity-50 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all"
+          >
+            <Wand2 className="w-4 h-4" />
+            <span>
+              {isProcessing ? `Enhancing… ${progress}%` : 'Enhance Image'}
+            </span>
+          </button>
+
+          {error && (
+            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+              {error}
+            </p>
+          )}
+        </SurfaceCard>
+
+        {/* Before / After Comparison */}
+        <SurfaceCard className="lg:col-span-8 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-700">
+              Before / After Preview
+            </span>
             {result && (
               <button
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-medium transition-all"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download PNG</span>
@@ -328,69 +219,59 @@ export const UpscalerView: React.FC = () => {
             )}
           </div>
 
-          <div className="relative flex-1 min-h-[400px] bg-[#070B12] flex items-center justify-center p-6 overflow-hidden select-none">
-            <div className="relative w-full max-w-[500px] aspect-square rounded-lg overflow-hidden border border-slate-800 bg-[#090E17] shadow-2xl">
-              {result ? (
-                <img
-                  src={result.dataUrl}
-                  alt="Upscaled output"
-                  className="absolute inset-0 w-full h-full object-contain"
-                />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-500">
-                  {isProcessing ? 'Running neural super-resolution…' : 'Click Run Upscale'}
-                </div>
-              )}
+          <div className="relative w-full aspect-video bg-slate-900 rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center select-none">
+            <img
+              src={result ? result.dataUrl : sourceUrl}
+              alt="Enhanced"
+              className="w-full h-full object-contain"
+            />
 
+            {result && (
               <div
                 className="absolute inset-0 overflow-hidden"
                 style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
               >
                 <img
                   src={sourceUrl}
-                  alt="Original low-res input"
+                  alt="Original"
                   className="w-full h-full object-contain"
                   style={{ imageRendering: 'pixelated' }}
                 />
               </div>
+            )}
 
+            {result && (
               <div
-                className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 shadow-[0_0_10px_rgba(6,182,212,0.8)] pointer-events-none"
+                className="absolute top-0 bottom-0 w-0.5 bg-white shadow pointer-events-none"
                 style={{ left: `${splitPct}%` }}
-              >
-                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-[#070B12] border-2 border-cyan-400 flex items-center justify-center text-[10px] font-mono text-cyan-300">
-                  ⇄
-                </div>
-              </div>
+              />
+            )}
 
-              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#070B12]/85 border border-slate-700 text-[10px] font-mono text-slate-300">
-                BEFORE ({sourceDims.w}×{sourceDims.h})
+            <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-slate-900/80 text-[10px] font-mono text-slate-200">
+              Original ({sourceDims.w}×{sourceDims.h})
+            </span>
+            {result && (
+              <span className="absolute top-3 right-3 px-2 py-0.5 rounded bg-indigo-600/90 text-[10px] font-mono text-white">
+                Enhanced ({result.width}×{result.height})
               </span>
-              {result && (
-                <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded bg-[#070B12]/85 border border-cyan-500/40 text-[10px] font-mono text-cyan-300">
-                  AFTER ({result.width}×{result.height})
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
-          <div className="px-5 py-3 border-t border-slate-800/80 bg-[#0A0F1A] flex items-center gap-4">
-            <span className="text-[11px] font-mono text-slate-400 shrink-0">
-              Split Compare
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={splitPct}
-              onChange={(e) => setSplitPct(Number(e.target.value))}
-              className="w-full accent-cyan-400 cursor-pointer"
-            />
-            <span className="text-[11px] font-mono text-cyan-300 w-10 text-right tabular-nums">
-              {splitPct}%
-            </span>
-          </div>
-        </div>
+          {result && (
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-medium text-slate-500">Original</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={splitPct}
+                onChange={(e) => setSplitPct(Number(e.target.value))}
+                className="flex-1 accent-indigo-600"
+              />
+              <span className="text-[11px] font-medium text-slate-500">Enhanced</span>
+            </div>
+          )}
+        </SurfaceCard>
       </div>
     </div>
   );

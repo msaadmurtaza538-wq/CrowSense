@@ -1,25 +1,17 @@
 # Dependencies
 node_modules/
-upscaler-lab/node_modules/
 
 # Build outputs
 dist/
-upscaler-lab/dist/
-.vite/
+build/
 
-# Python / Backend
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-venv/
-.venv/
-backend/crowdsense.db
+*.db-journal
 
-# Large media files
-*.mp4
-
-# Environment & OS files
+# Environment & IDE
 .env
 .env.local
+.vscode/
 .DS_Store
-Thumbs.db

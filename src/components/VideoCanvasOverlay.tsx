@@ -1,15 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Camera,
-  Database,
   Eye,
   EyeOff,
   Film,
-  Flame,
-  MonitorPlay,
-  Radio,
-  Sparkles,
-  Upload,
 } from 'lucide-react';
 import {
   CameraSourceMode,
@@ -21,8 +14,6 @@ import {
 } from '../types/crowdsense';
 import { CONTEXT_CONFIGS, EXPRESSION_COLORS } from '../utils/simulator';
 import {
-  CachedKeyframe,
-  CachedVideoIndex,
   RealVideoFacePipeline,
 } from '../utils/realFacePipeline';
 
@@ -39,8 +30,6 @@ interface VideoCanvasOverlayProps {
   ) => void;
   privacyBlur: boolean;
   onTogglePrivacyBlur: () => void;
-  showHeatmap: boolean;
-  onToggleHeatmap: () => void;
   showHeadPose: boolean;
   onToggleHeadPose: () => void;
 }
@@ -54,27 +43,18 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
   onRealTelemetry,
   privacyBlur,
   onTogglePrivacyBlur,
-  showHeatmap,
-  onToggleHeatmap,
   showHeadPose,
   onToggleHeadPose,
 }) => {
-  const [rtspUrl, setRtspUrl] = useState<string>(CONTEXT_CONFIGS[context].sourceId);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [webcamError, setWebcamError] = useState<string | null>(null);
   const [modelLoading, setModelLoading] = useState<boolean>(false);
-  const [preindexProgress, setPreindexProgress] = useState<number | null>(null);
-  const [usingCache, setUsingCache] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const pipelineRef = useRef<RealVideoFacePipeline>(new RealVideoFacePipeline());
-
-  useEffect(() => {
-    setRtspUrl(CONTEXT_CONFIGS[context].sourceId);
-  }, [context]);
 
   // Manage webcam lifecycle
   useEffect(() => {
@@ -110,12 +90,15 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
     };
   }, [sourceMode]);
 
-  // Real-time BlazeFace + ByteTrack inference loop for Video File & Webcam
+  // Real-time SSD MobileNetV1 + ByteTrack inference loop for Video File & Webcam
   useEffect(() => {
     if (sourceMode !== 'video' && sourceMode !== 'webcam') return;
 
     let active = true;
     let busy = false;
+    if (sourceMode === 'webcam') {
+      pipelineRef.current.setCachedIndex(null);
+    }
     pipelineRef.current.resetTracks();
     setModelLoading(true);
     pipelineRef.current
@@ -137,7 +120,8 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
         const res = await pipelineRef.current.processVideoFrame(
           video,
           context,
-          sourceMode === 'webcam' ? 'webcam://local-device' : 'file://uploaded-video'
+          sourceMode === 'webcam' ? 'webcam://local-device' : 'file://uploaded-video',
+          sourceMode === 'webcam' ? 0.45 : 0.3
         );
         if (active && res) {
           onRealTelemetry(res.frame, res.zones, res.trendPoint);
@@ -145,108 +129,28 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
       } finally {
         busy = false;
       }
-    }, pipelineRef.current.hasCachedIndex() ? 40 : 120);
+    }, 120);
 
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [sourceMode, context, onRealTelemetry, usingCache]);
+  }, [sourceMode, context, onRealTelemetry]);
 
-  const tryLoadVivaCache = async () => {
-    try {
-      const res = await fetch('/viva-demo-cache.json');
-      if (res.ok) {
-        const data: CachedVideoIndex = await res.json();
-        if (data?.keyframes?.length > 0) {
-          pipelineRef.current.setCachedIndex(data);
-          setUsingCache(true);
-          return true;
-        }
-      }
-    } catch {
-      // No cache yet
-    }
-    pipelineRef.current.setCachedIndex(null);
-    setUsingCache(false);
-    return false;
-  };
-
-  const handleLoadVivaDemo = async () => {
+  const handleLoadVivaDemo = () => {
     pipelineRef.current.resetTracks();
-    await tryLoadVivaCache();
+    pipelineRef.current.setCachedIndex(null);
     setVideoUrl('/viva-demo.mp4');
     onSourceModeChange('video');
   };
 
-  const handlePreindexVideo = async () => {
-    const video = videoRef.current;
-    if (!video || !video.duration) return;
-
-    video.pause();
-    setPreindexProgress(0);
-    await pipelineRef.current.ensureLoaded();
-
-    const duration = video.duration;
-    const step = 0.25;
-    const offscreen = document.createElement('canvas');
-    offscreen.width = video.videoWidth || 1280;
-    offscreen.height = video.videoHeight || 720;
-    const ctx = offscreen.getContext('2d', { willReadFrequently: true })!;
-
-    const keyframes: CachedKeyframe[] = [];
-    for (let t = 0; t <= duration; t += step) {
-      video.currentTime = Math.min(t, duration - 0.01);
-      await new Promise<void>((resolve) => {
-        const onSeeked = () => {
-          video.removeEventListener('seeked', onSeeked);
-          resolve();
-        };
-        video.addEventListener('seeked', onSeeked);
-      });
-      ctx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
-      const dets = await pipelineRef.current.detectMultiScaleOnCanvas(offscreen, 0.20);
-      keyframes.push({ timeSec: Number(t.toFixed(2)), detections: dets });
-      setPreindexProgress(Math.min(99, Math.round((t / duration) * 100)));
-    }
-
-    const indexPayload: CachedVideoIndex = {
-      version: '1.0',
-      fileSizeBytes: 15478817,
-      durationSec: Number(duration.toFixed(2)),
-      keyframes,
-    };
-
-    pipelineRef.current.setCachedIndex(indexPayload);
-    setUsingCache(true);
-
-    try {
-      await fetch('http://127.0.0.1:8000/api/v1/viva-cache', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(indexPayload),
-      });
-    } catch {
-      // Saved in memory even if backend is offline
-    }
-
-    setPreindexProgress(null);
-    video.currentTime = 0;
-    video.play().catch(() => {});
-  };
-
-  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     pipelineRef.current.resetTracks();
-    if (file.size === 15478817 || file.name.includes('123232-727221558')) {
-      await tryLoadVivaCache();
-    } else {
-      pipelineRef.current.setCachedIndex(null);
-      setUsingCache(false);
-    }
+    pipelineRef.current.setCachedIndex(null);
     onSourceModeChange('video');
   };
 
@@ -279,8 +183,8 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
       }
     }
 
-    // 1. If demo/rtsp mode, render dark-room camera background with perspective grid
-    if (sourceMode === 'demo' || sourceMode === 'rtsp') {
+    // 1. If demo mode, render dark-room camera background with perspective grid
+    if (sourceMode === 'demo') {
       const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
       bgGrad.addColorStop(0, '#09101C');
       bgGrad.addColorStop(0.55, '#0D1726');
@@ -323,55 +227,7 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
       });
     }
 
-    // 2. Zone Heatmap & Dwell Time Overlay
-    if (showHeatmap) {
-      const zoneBounds = [
-        { x: drawX, w: drawW * 0.35, z: zones[0] },
-        { x: drawX + drawW * 0.35, w: drawW * 0.33, z: zones[1] },
-        { x: drawX + drawW * 0.68, w: drawW * 0.32, z: zones[2] },
-      ];
-
-      frame.tracks.forEach((t) => {
-        const cx = drawX + (t.bbox.x + t.bbox.w / 2) * drawW;
-        const cy = drawY + (t.bbox.y + t.bbox.h / 2) * drawH;
-        const radius = Math.max(48, Math.min(110, t.dwellSeconds * 3.2));
-        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
-        grad.addColorStop(0, 'rgba(244, 63, 94, 0.38)');
-        grad.addColorStop(0.45, 'rgba(245, 158, 11, 0.20)');
-        grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      zoneBounds.forEach((zb, idx) => {
-        if (idx > 0) {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-          ctx.setLineDash([5, 5]);
-          ctx.beginPath();
-          ctx.moveTo(zb.x, drawY + 44);
-          ctx.lineTo(zb.x, drawY + drawH - 36);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        if (zb.z) {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-          ctx.fillRect(zb.x + 10, drawY + drawH - 66, zb.w - 20, 26);
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-          ctx.strokeRect(zb.x + 10, drawY + drawH - 66, zb.w - 20, 26);
-          ctx.fillStyle = '#E2E8F0';
-          ctx.font = '500 11px Inter, sans-serif';
-          ctx.fillText(
-            `${zb.z.id}: ${zb.z.occupancy} pax • ${zb.z.avgDwellSec}s dwell • ${zb.z.attentionRate}% attn`,
-            zb.x + 18,
-            drawY + drawH - 49
-          );
-        }
-      });
-    }
-
-    // 3. Draw Face Bounding Boxes, Privacy Blur, Head Pose Vectors & Labels
+    // 2. Draw Face Bounding Boxes, Privacy Blur, Head Pose Vectors & Labels
     frame.tracks.forEach((track: FaceTrack) => {
       const bx = drawX + track.bbox.x * drawW;
       const by = drawY + track.bbox.y * drawH;
@@ -460,68 +316,58 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
       ctx.fillStyle = track.qualityGated ? '#94A3B8' : '#F8FAFC';
       ctx.fillText(label, bx + 5, pillY + 11.5);
     });
-  }, [frame, zones, sourceMode, privacyBlur, showHeatmap, showHeadPose]);
+  }, [frame, zones, sourceMode, privacyBlur, showHeadPose]);
 
   const cfg = CONTEXT_CONFIGS[context];
   const isRealVision = sourceMode === 'video' || sourceMode === 'webcam';
 
   return (
-    <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 overflow-hidden flex flex-col">
-      {/* Video Toolbar */}
-      <div className="px-4 py-3 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3 bg-[#0A0F1A]">
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] font-mono font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-            {isRealVision ? 'LIVE DETECTION' : 'REC / ANALYTICS'}
-          </span>
-          <h2 className="text-sm font-semibold text-slate-100">{cfg.cameraLabel}</h2>
-        </div>
+    <div className="rounded-xl panel overflow-hidden flex flex-col">
+      {/* Simple Video Header */}
+      <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
+        <span className="text-xs font-semibold text-slate-800">{cfg.cameraLabel}</span>
 
         {/* Source Mode Selector */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-100/80 p-0.5 rounded-lg">
           <button
             onClick={() => onSourceModeChange('demo')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
               sourceMode === 'demo'
-                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-                : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <MonitorPlay className="w-3.5 h-3.5" />
-            <span>Demo Feed</span>
+            Demo
           </button>
           <button
             onClick={handleLoadVivaDemo}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
               sourceMode === 'video' && videoUrl === '/viva-demo.mp4'
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:text-white'
+                ? 'bg-emerald-50 text-emerald-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Viva Video</span>
+            Sample Clip
           </button>
           <button
             onClick={() => onSourceModeChange('webcam')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
               sourceMode === 'webcam'
-                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-                : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Camera className="w-3.5 h-3.5" />
-            <span>Webcam</span>
+            Webcam
           </button>
           <button
             onClick={() => fileInputRef.current?.click()}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
-              sourceMode === 'video'
-                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-                : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              sourceMode === 'video' && videoUrl !== '/viva-demo.mp4'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Video File</span>
+            Upload
           </button>
           <input
             ref={fileInputRef}
@@ -530,35 +376,8 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
             onChange={handleVideoUpload}
             className="hidden"
           />
-          <button
-            onClick={() => onSourceModeChange('rtsp')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
-              sourceMode === 'rtsp'
-                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-                : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5" />
-            <span>RTSP</span>
-          </button>
         </div>
       </div>
-
-      {/* RTSP Config Strip */}
-      {sourceMode === 'rtsp' && (
-        <div className="px-4 py-2 bg-slate-900/80 border-b border-slate-800 flex items-center gap-2 text-xs">
-          <span className="text-slate-400 font-mono shrink-0">RTSP URI:</span>
-          <input
-            type="text"
-            value={rtspUrl}
-            onChange={(e) => setRtspUrl(e.target.value)}
-            className="flex-1 bg-[#070B12] border border-slate-700/80 rounded px-2.5 py-1 font-mono text-xs text-cyan-300 focus:outline-none focus:border-cyan-500"
-          />
-          <span className="text-[11px] text-amber-300/90 shrink-0">
-            Configure CROWDSENSE_VIDEO_SOURCE on backend for live RTSP
-          </span>
-        </div>
-      )}
 
       {/* Main Video + HTML5 Canvas Overlay Stage */}
       <div className="relative w-full aspect-video bg-[#070B12] overflow-hidden">
@@ -598,105 +417,62 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
           className="relative z-10 w-full h-full pointer-events-none"
         />
 
-        {/* Top-Left Pipeline Telemetry HUD */}
-        <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
-          <span className="px-2 py-1 rounded bg-[#070B12]/85 border border-slate-700/70 font-mono text-[10px] text-slate-200 backdrop-blur-sm">
-            {isRealVision
-              ? preindexProgress !== null
-                ? `Pre-Indexing Multi-Scale CNN... ${preindexProgress}%`
-                : usingCache
-                ? 'SSD MobileNetV1 + 68-Landmarks + FER CNN (Indexed 30 FPS)'
-                : modelLoading
-                ? 'Loading SSD MobileNetV1 + FER CNN...'
-                : 'REAL VISION • SSD MobileNetV1 + FER CNN'
-              : 'YOLOv8-Face + ByteTrack • ONNX'}
-          </span>
-          <span className="px-2 py-1 rounded bg-[#070B12]/85 border border-slate-700/70 font-mono text-[10px] text-cyan-300 backdrop-blur-sm">
-            CLAHE: ON • 720p
-          </span>
-          {privacyBlur && (
-            <span className="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 font-mono text-[10px] text-emerald-300 backdrop-blur-sm">
-              PRIVACY BLUR ACTIVE
-            </span>
-          )}
+        {/* Animated Scan Wave & Corner Brackets */}
+        <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          <div className="absolute inset-x-0 h-14 bg-gradient-to-b from-sky-400/0 via-sky-400/15 to-sky-400/0 animate-scan-wave" />
+          <span className="absolute top-2.5 left-2.5 w-4 h-4 border-t-2 border-l-2 border-sky-400/50 rounded-tl" />
+          <span className="absolute top-2.5 right-2.5 w-4 h-4 border-t-2 border-r-2 border-sky-400/50 rounded-tr" />
+          <span className="absolute bottom-2.5 left-2.5 w-4 h-4 border-b-2 border-l-2 border-sky-400/50 rounded-bl" />
+          <span className="absolute bottom-2.5 right-2.5 w-4 h-4 border-b-2 border-r-2 border-sky-400/50 rounded-br" />
         </div>
 
-        {/* Bottom-Right FPS & Latency HUD */}
-        <div className="absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded bg-[#070B12]/85 border border-slate-700/70 font-mono text-[11px] text-slate-200 tabular-nums backdrop-blur-sm pointer-events-none">
-          {frame.metrics.fps} FPS • {frame.metrics.latencyMs} ms • Frame #{frame.metrics.frameIndex}
-        </div>
+        {modelLoading && (
+          <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-[#080B12]/85 border border-white/[0.1] text-xs text-slate-200 pointer-events-none">
+            Loading models…
+          </div>
+        )}
       </div>
 
       {/* Overlay Controls Bar */}
-      <div className="px-4 py-2.5 bg-[#0A0F1A] border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+      <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-slate-600">
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
             Happy
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-cyan-500" />
+            <span className="w-2 h-2 rounded-full bg-cyan-500" />
             Neutral
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
+            <span className="w-2 h-2 rounded-full bg-amber-500" />
             Sad
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
-            Negative / Agitation
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm border border-dashed border-slate-400" />
-            Uncertain (&lt;20px)
+            <span className="w-2 h-2 rounded-full bg-rose-500" />
+            Alert
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          {sourceMode === 'video' && (
-            <button
-              onClick={handlePreindexVideo}
-              disabled={preindexProgress !== null}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border bg-cyan-500/15 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/25 disabled:opacity-50 transition-all"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>
-                {preindexProgress !== null
-                  ? `Indexing ${preindexProgress}%`
-                  : 'Index All Faces'}
-              </span>
-            </button>
-          )}
           <button
             onClick={onToggleHeadPose}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
               showHeadPose
-                ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
-                : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
-            <span>Head Pose</span>
-          </button>
-
-          <button
-            onClick={onToggleHeatmap}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
-              showHeatmap
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-            }`}
-          >
-            <Flame className="w-3.5 h-3.5" />
-            <span>Zone Heatmap</span>
+            <span>Pose</span>
           </button>
 
           <button
             onClick={onTogglePrivacyBlur}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
               privacyBlur
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
             }`}
           >
             {privacyBlur ? (
@@ -704,7 +480,7 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
             ) : (
               <Eye className="w-3.5 h-3.5" />
             )}
-            <span>Privacy Blur</span>
+            <span>Blur</span>
           </button>
         </div>
       </div>

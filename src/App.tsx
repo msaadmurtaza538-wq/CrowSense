@@ -5,11 +5,11 @@ import { VideoCanvasOverlay } from './components/VideoCanvasOverlay';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { LiveEventFeed } from './components/LiveEventFeed';
 import { SessionReportsView } from './components/SessionReportsView';
-import { ApiInspectorView } from './components/ApiInspectorView';
 import { UpscalerView } from './components/UpscalerView';
 import {
   AlertEvent,
   CameraSourceMode,
+  ExpressionClass,
   MoodTrendPoint,
   NavTab,
   ProductContext,
@@ -20,11 +20,33 @@ import {
 import {
   CONTEXT_CONFIGS,
   CrowdSimulator,
-  SAMPLE_SESSIONS,
 } from './utils/simulator';
 
 const API_BASE = 'http://localhost:8000';
 const WS_BASE = 'ws://localhost:8000';
+
+interface SessionBuffer {
+  startedAt: string;
+  samples: MoodTrendPoint[];
+  expressionTotals: Record<ExpressionClass, number>;
+  maxImpressions: number;
+  dwellSum: number;
+  fpsSum: number;
+  latencySum: number;
+}
+
+function emptyExpressionTotals(): Record<ExpressionClass, number> {
+  return {
+    Happy: 0,
+    Neutral: 0,
+    Surprised: 0,
+    Sad: 0,
+    Angry: 0,
+    Fear: 0,
+    Disgust: 0,
+    Uncertain: 0,
+  };
+}
 
 export default function App() {
   const [context, setContext] = useState<ProductContext>('s4');
@@ -33,10 +55,12 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState<boolean>(true);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
 
-  // Overlay stretch-goal toggles
   const [privacyBlur, setPrivacyBlur] = useState<boolean>(false);
-  const [showHeatmap, setShowHeatmap] = useState<boolean>(false);
   const [showHeadPose, setShowHeadPose] = useState<boolean>(true);
+
+  const [sessionActive, setSessionActive] = useState<boolean>(false);
+  const [sessionSeconds, setSessionSeconds] = useState<number>(0);
+  const sessionBufferRef = useRef<SessionBuffer | null>(null);
 
   const simulatorRef = useRef<CrowdSimulator>(new CrowdSimulator('s4'));
   const wsRef = useRef<WebSocket | null>(null);
@@ -62,13 +86,41 @@ export default function App() {
       timestamp: new Date().toTimeString().slice(0, 8),
       severity: 'info',
       category: 'System',
-      message:
-        'CrowdSense Layer C initialized. Connecting to FastAPI WebSocket (with local simulator fallback).',
+      message: 'CrowdSense ready. Click "Start Session" to record a session report.',
     },
   ]);
-  const [sessions, setSessions] = useState<SessionRecord[]>(SAMPLE_SESSIONS);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
 
-  // Load persisted SQLite sessions from FastAPI backend if available
+  const recordSessionTick = React.useCallback(
+    (nextFrame: TelemetryFrame, point: MoodTrendPoint) => {
+      const buf = sessionBufferRef.current;
+      if (!buf) return;
+      buf.samples.push(point);
+      buf.maxImpressions = Math.max(
+        buf.maxImpressions,
+        nextFrame.metrics.uniqueImpressions
+      );
+      buf.dwellSum += nextFrame.metrics.avgDwellSeconds;
+      buf.fpsSum += nextFrame.metrics.fps;
+      buf.latencySum += nextFrame.metrics.latencyMs;
+      (Object.keys(nextFrame.metrics.expressionMix) as ExpressionClass[]).forEach(
+        (k) => {
+          buf.expressionTotals[k] += nextFrame.metrics.expressionMix[k];
+        }
+      );
+    },
+    []
+  );
+
+  // Elapsed timer while a session is recording
+  useEffect(() => {
+    if (!sessionActive) return;
+    const t = window.setInterval(() => {
+      setSessionSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [sessionActive]);
+
   useEffect(() => {
     fetch(`${API_BASE}/api/v1/sessions`)
       .then((res) => (res.ok ? res.json() : null))
@@ -80,17 +132,17 @@ export default function App() {
           });
         }
       })
-      .catch(() => {
-        // Backend offline; keep sample sessions
-      });
+      .catch(() => {});
   }, []);
 
-  // Connect to FastAPI WebSocket stream when streaming is active in demo/rtsp mode
   useEffect(() => {
     if (!isStreaming || sourceMode === 'video' || sourceMode === 'webcam') {
       wsRef.current?.close();
       wsRef.current = null;
       setBackendConnected(false);
+      if (sourceMode === 'video' || sourceMode === 'webcam') {
+        setFrame((prev) => ({ ...prev, tracks: [] }));
+      }
       return;
     }
 
@@ -101,16 +153,6 @@ export default function App() {
     ws.onopen = () => {
       if (cancelled) return;
       setBackendConnected(true);
-      setAlerts((prev) => [
-        {
-          id: `ws-open-${Date.now()}`,
-          timestamp: new Date().toTimeString().slice(0, 8),
-          severity: 'info',
-          category: 'System',
-          message: 'Connected to live FastAPI WebSocket (Layer A/B pipeline active).',
-        },
-        ...prev.slice(0, 14),
-      ]);
     };
 
     ws.onmessage = (event) => {
@@ -130,17 +172,16 @@ export default function App() {
             m.expressionMix.Disgust +
             m.expressionMix.Sad * 0.8;
           const negShare = Math.round((negCount / Math.max(1, m.validTracks)) * 100);
-          setTrend((prev) => [
-            ...prev.slice(-29),
-            {
-              time: msg.serverTime || new Date().toTimeString().slice(0, 8),
-              engagement: m.engagementScore,
-              attention: m.attentionIndex,
-              valence: m.netValence,
-              negativeShare: negShare,
-              activeFaces: m.activeTracks,
-            },
-          ]);
+          const point: MoodTrendPoint = {
+            time: msg.serverTime || new Date().toTimeString().slice(0, 8),
+            engagement: m.engagementScore,
+            attention: m.attentionIndex,
+            valence: m.netValence,
+            negativeShare: negShare,
+            activeFaces: m.activeTracks,
+          };
+          setTrend((prev) => [...prev.slice(-29), point]);
+          recordSessionTick(nextFrame, point);
         }
       } catch {
         // Ignore malformed frame
@@ -160,9 +201,8 @@ export default function App() {
       ws.close();
       wsRef.current = null;
     };
-  }, [isStreaming, context, sourceMode]);
+  }, [isStreaming, context, sourceMode, recordSessionTick]);
 
-  // Fallback local simulator loop when backend WebSocket is not connected (and not using real video/webcam)
   useEffect(() => {
     if (
       !isStreaming ||
@@ -178,13 +218,14 @@ export default function App() {
       setFrame(nextFrame);
       setZones(nextZones);
       setTrend((prev) => [...prev.slice(-29), trendPoint]);
+      recordSessionTick(nextFrame, trendPoint);
       if (newAlert) {
         setAlerts((prev) => [newAlert, ...prev.slice(0, 14)]);
       }
     }, 650);
 
     return () => window.clearInterval(timer);
-  }, [isStreaming, backendConnected, sourceMode]);
+  }, [isStreaming, backendConnected, sourceMode, recordSessionTick]);
 
   const handleRealTelemetry = React.useCallback(
     (
@@ -195,8 +236,9 @@ export default function App() {
       setFrame(nextFrame);
       setZones(nextZones);
       setTrend((prev) => [...prev.slice(-29), trendPoint]);
+      recordSessionTick(nextFrame, trendPoint);
     },
-    []
+    [recordSessionTick]
   );
 
   const handleContextChange = (nextCtx: ProductContext) => {
@@ -208,69 +250,176 @@ export default function App() {
     const step = simulatorRef.current.step(0.5);
     setFrame(step.frame);
     setZones(step.zones);
+  };
+
+  const handleStartSession = () => {
+    sessionBufferRef.current = {
+      startedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      samples: [],
+      expressionTotals: emptyExpressionTotals(),
+      maxImpressions: frame.metrics.uniqueImpressions,
+      dwellSum: 0,
+      fpsSum: 0,
+      latencySum: 0,
+    };
+    setSessionSeconds(0);
+    setSessionActive(true);
+    setIsStreaming(true);
+    setActiveTab('live');
     setAlerts((prev) => [
       {
-        id: `ctx-${Date.now()}`,
+        id: `ses-start-${Date.now()}`,
         timestamp: new Date().toTimeString().slice(0, 8),
         severity: 'info',
         category: 'System',
-        message: `Switched deployment preset to ${CONTEXT_CONFIGS[nextCtx].name}.`,
+        message: 'Session recording started. Click "End Session" to generate a report.',
       },
       ...prev.slice(0, 14),
     ]);
   };
 
-  const handleSaveLiveSnapshot = () => {
+  const buildSessionReport = (
+    samples: MoodTrendPoint[],
+    startedAt: string,
+    durationSec: number,
+    expressionTotals: Record<ExpressionClass, number>,
+    impressions: number,
+    avgDwell: number,
+    avgFps: number,
+    avgLatency: number
+  ): SessionRecord => {
     const cfg = CONTEXT_CONFIGS[context];
+    const count = Math.max(1, samples.length);
     const avgEng = Math.round(
-      trend.reduce((s, p) => s + p.engagement, 0) / Math.max(1, trend.length)
+      samples.reduce((s, p) => s + p.engagement, 0) / count
     );
     const avgAttn = Math.round(
-      trend.reduce((s, p) => s + p.attention, 0) / Math.max(1, trend.length)
+      samples.reduce((s, p) => s + p.attention, 0) / count
     );
-    const newSession: SessionRecord = {
+    const avgValence = Math.round(
+      samples.reduce((s, p) => s + p.valence, 0) / count
+    );
+
+    const moodClasses: ExpressionClass[] = [
+      'Happy',
+      'Neutral',
+      'Sad',
+      'Surprised',
+      'Angry',
+      'Fear',
+      'Disgust',
+    ];
+    const totalMoods = Math.max(
+      1,
+      moodClasses.reduce((s, k) => s + expressionTotals[k], 0)
+    );
+    const expressionShare: Partial<Record<ExpressionClass, number>> = {};
+    let dominant: ExpressionClass = 'Neutral';
+    let bestCount = -1;
+
+    moodClasses.forEach((k) => {
+      const pct = Math.round((expressionTotals[k] / totalMoods) * 100);
+      if (pct > 0) expressionShare[k] = pct;
+      if (expressionTotals[k] > bestCount) {
+        bestCount = expressionTotals[k];
+        dominant = k;
+      }
+    });
+
+    const attnLabel =
+      avgAttn >= 70 ? 'high' : avgAttn >= 45 ? 'moderate' : 'low';
+
+    return {
       id: `SES-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${
         sessions.length + 1
       }`,
-      title: `${cfg.shortName} — Live Snapshot`,
+      title: `${cfg.shortName} Session (${Math.max(1, Math.round(durationSec))}s)`,
       context,
       cameraLabel: cfg.cameraLabel,
-      startedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-      durationMinutes: Math.max(1, Math.round((trend.length * 0.65) / 60)),
-      uniqueImpressions: frame.metrics.uniqueImpressions,
+      startedAt,
+      durationMinutes: Math.max(1, Math.round(durationSec / 60)),
+      uniqueImpressions: impressions,
       avgEngagement: avgEng,
       avgAttention: avgAttn,
-      netValence: frame.metrics.netValence,
-      avgDwellSec: frame.metrics.avgDwellSeconds,
-      avgFps: frame.metrics.fps,
-      avgLatencyMs: frame.metrics.latencyMs,
+      netValence: avgValence,
+      avgDwellSec: Number(avgDwell.toFixed(1)),
+      avgFps: Math.round(avgFps),
+      avgLatencyMs: Math.round(avgLatency),
       idSwitches: 0,
       qualityGatedPct: Math.round(
         (frame.metrics.qualityGatedCount / Math.max(1, frame.metrics.activeTracks)) *
           100
       ),
-      dominantExpression: 'Neutral',
-      notes:
-        'Captured from live dashboard session buffer. Aggregate metrics only; zero face images stored.',
-      trend: trend.slice(-10),
+      dominantExpression: dominant,
+      expressionShare,
+      notes: `Audience showed ${attnLabel} attention (${avgAttn}%) and ${avgEng}% engagement. Most common mood was ${dominant}.`,
+      trend: samples.slice(-15),
     };
+  };
 
+  const handleEndSession = () => {
+    const buf = sessionBufferRef.current;
+    const samples =
+      buf && buf.samples.length > 0 ? buf.samples : trend.slice(-10);
+    const count = Math.max(1, buf?.samples.length ?? 0);
+    const totals = buf?.expressionTotals ?? frame.metrics.expressionMix;
+
+    const newSession = buildSessionReport(
+      samples,
+      buf?.startedAt ?? new Date().toISOString().replace('T', ' ').slice(0, 19),
+      Math.max(1, sessionSeconds),
+      totals,
+      buf?.maxImpressions ?? frame.metrics.uniqueImpressions,
+      buf && buf.samples.length > 0
+        ? buf.dwellSum / count
+        : frame.metrics.avgDwellSeconds,
+      buf && buf.samples.length > 0 ? buf.fpsSum / count : frame.metrics.fps,
+      buf && buf.samples.length > 0
+        ? buf.latencySum / count
+        : frame.metrics.latencyMs
+    );
+
+    sessionBufferRef.current = null;
+    setSessionActive(false);
+    setSessionSeconds(0);
     setSessions((prev) => [newSession, ...prev]);
+    setActiveTab('reports');
 
-    // Persist to FastAPI SQLite backend if online
     fetch(`${API_BASE}/api/v1/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newSession),
-    }).catch(() => {
-      // Offline fallback already saved in local state
-    });
+    }).catch(() => {});
   };
 
-  const cfg = CONTEXT_CONFIGS[context];
+  const handleSaveLiveSnapshot = () => {
+    const newSession = buildSessionReport(
+      trend.slice(-12),
+      new Date().toISOString().replace('T', ' ').slice(0, 19),
+      Math.round(trend.length * 0.65),
+      frame.metrics.expressionMix,
+      frame.metrics.uniqueImpressions,
+      frame.metrics.avgDwellSeconds,
+      frame.metrics.fps,
+      frame.metrics.latencyMs
+    );
+    setSessions((prev) => [newSession, ...prev]);
+    fetch(`${API_BASE}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newSession),
+    }).catch(() => {});
+  };
 
   return (
-    <div className="min-h-screen bg-[#070B12] text-slate-100 flex flex-col">
+    <div className="relative min-h-screen bg-[#F6F8FC] text-slate-900 flex flex-col overflow-x-hidden">
+      {/* Vibrant Floating Pastel Orbs */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="absolute -top-32 -left-24 w-[480px] h-[480px] rounded-full bg-gradient-to-br from-indigo-300/35 via-sky-200/30 to-transparent blur-[90px] animate-orb-float" />
+        <div className="absolute top-1/3 -right-32 w-[440px] h-[440px] rounded-full bg-gradient-to-tl from-violet-300/30 via-fuchsia-200/25 to-transparent blur-[100px] animate-orb-float-reverse" />
+        <div className="absolute -bottom-32 left-1/3 w-[420px] h-[420px] rounded-full bg-gradient-to-tr from-emerald-200/30 via-cyan-200/25 to-transparent blur-[95px] animate-orb-float" />
+      </div>
+
       <TopBar
         context={context}
         onContextChange={handleContextChange}
@@ -278,27 +427,18 @@ export default function App() {
         onTabChange={setActiveTab}
         isStreaming={isStreaming}
         onToggleStream={() => setIsStreaming((s) => !s)}
-        earlyWarningLevel={frame.metrics.earlyWarningLevel}
-        backendConnected={backendConnected}
+        sessionActive={sessionActive}
+        sessionSeconds={sessionSeconds}
+        onStartSession={handleStartSession}
+        onEndSession={handleEndSession}
       />
 
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-lg font-semibold text-white tracking-tight">
-              {cfg.name}
-            </h1>
-            <p className="text-xs text-slate-400">{cfg.subtitle}</p>
-          </div>
-          <div className="text-[11px] font-mono text-slate-400">
-            NUST SE • Muhammad Taha Zahid, Aizaz Wajid, Saad Murtaza
-          </div>
-        </div>
-
+      <main className="relative z-10 flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div key={activeTab} className="animate-pop-in space-y-6">
         {activeTab === 'live' && (
           <>
             <KpiStrip metrics={frame.metrics} context={context} />
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
               <div className="xl:col-span-8">
                 <VideoCanvasOverlay
                   frame={frame}
@@ -309,8 +449,6 @@ export default function App() {
                   onRealTelemetry={handleRealTelemetry}
                   privacyBlur={privacyBlur}
                   onTogglePrivacyBlur={() => setPrivacyBlur((v) => !v)}
-                  showHeatmap={showHeatmap}
-                  onToggleHeatmap={() => setShowHeatmap((v) => !v)}
                   showHeadPose={showHeadPose}
                   onToggleHeadPose={() => setShowHeadPose((v) => !v)}
                 />
@@ -332,12 +470,14 @@ export default function App() {
           <SessionReportsView
             sessions={sessions}
             onSaveLiveSnapshot={handleSaveLiveSnapshot}
+            onDeleteSession={(id) =>
+              setSessions((prev) => prev.filter((s) => s.id !== id))
+            }
           />
         )}
 
-        {activeTab === 'api' && <ApiInspectorView latestFrame={frame} />}
-
         {activeTab === 'upscaler' && <UpscalerView />}
+        </div>
       </main>
     </div>
   );

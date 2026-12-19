@@ -11,7 +11,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Clock, MapPin, ShieldAlert } from 'lucide-react';
 import {
   AggregateMetrics,
   ExpressionClass,
@@ -20,6 +19,7 @@ import {
   ZoneSummary,
 } from '../types/crowdsense';
 import { EXPRESSION_COLORS } from '../utils/simulator';
+import { SurfaceCard } from './MotionPrimitives';
 
 interface AnalyticsPanelProps {
   trend: MoodTrendPoint[];
@@ -41,7 +41,6 @@ const ORDERED_CLASSES: ExpressionClass[] = [
 export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   trend,
   metrics,
-  zones,
   context,
 }) => {
   const totalValid = Math.max(1, metrics.validTracks);
@@ -53,76 +52,74 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   }));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Mood & Attention Trend Line (7 cols) */}
-      <div className="lg:col-span-7 rounded-xl bg-[#0D131F] border border-slate-800/90 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">
-              Live Mood &amp; Attention Trend
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Rolling aggregate window • Engagement %, Attention Index &amp; Negative Share
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-[11px]">
-            <span className="flex items-center gap-1.5 text-cyan-300">
-              <span className="w-2 h-2 rounded-full bg-cyan-400" />
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Left: Mood & Attention Trend */}
+      <SurfaceCard className="lg:col-span-7 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h3 className="text-sm font-semibold text-slate-900">
+            Mood &amp; Attention Trend
+          </h3>
+          <div className="flex items-center gap-3.5 text-[11px] font-medium">
+            <span className="flex items-center gap-1.5 text-slate-600">
+              <span className="w-2 h-2 rounded-full bg-sky-500" />
               Engagement
             </span>
-            <span className="flex items-center gap-1.5 text-indigo-300">
-              <span className="w-2 h-2 rounded-full bg-indigo-400" />
+            <span className="flex items-center gap-1.5 text-slate-600">
+              <span className="w-2 h-2 rounded-full bg-indigo-500" />
               Attention
             </span>
             {context === 's4' && (
-              <span className="flex items-center gap-1.5 text-rose-300">
-                <span className="w-2 h-2 rounded-full bg-rose-400" />
-                Negative %
+              <span className="flex items-center gap-1.5 text-slate-600">
+                <span className="w-2 h-2 rounded-full bg-rose-500" />
+                Negative
               </span>
             )}
           </div>
         </div>
 
-        <div className="h-56 w-full">
+        <div className="h-52 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={trend} margin={{ top: 6, right: 8, left: -22, bottom: 0 }}>
+            <AreaChart data={trend} margin={{ top: 6, right: 8, left: -24, bottom: 0 }}>
               <defs>
                 <linearGradient id="engGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.32} />
-                  <stop offset="95%" stopColor="#06B6D4" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.22} />
+                  <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="attnGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366F1" stopOpacity={0.22} />
+                  <stop offset="5%" stopColor="#6366F1" stopOpacity={0.18} />
                   <stop offset="95%" stopColor="#6366F1" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
               <XAxis
                 dataKey="time"
-                stroke="#64748B"
-                tick={{ fontSize: 10, fill: '#94A3B8' }}
+                stroke="#CBD5E1"
+                tick={{ fontSize: 10, fill: '#64748B' }}
                 tickLine={false}
+                axisLine={false}
               />
               <YAxis
                 domain={[0, 100]}
-                stroke="#64748B"
-                tick={{ fontSize: 10, fill: '#94A3B8' }}
+                stroke="#CBD5E1"
+                tick={{ fontSize: 10, fill: '#64748B' }}
                 tickLine={false}
+                axisLine={false}
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#0A0F1A',
-                  borderColor: '#1E293B',
-                  borderRadius: '8px',
+                  backgroundColor: '#FFFFFF',
+                  borderColor: '#E2E8F0',
+                  borderRadius: '10px',
                   fontSize: '12px',
-                  color: '#F8FAFC',
+                  color: '#0F172A',
+                  boxShadow: '0 8px 20px -6px rgba(15, 23, 42, 0.12)',
                 }}
               />
               <Area
                 type="monotone"
                 dataKey="engagement"
                 name="Engagement %"
-                stroke="#06B6D4"
+                stroke="#0284C7"
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#engGrad)"
@@ -132,7 +129,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                 type="monotone"
                 dataKey="attention"
                 name="Attention %"
-                stroke="#818CF8"
+                stroke="#4F46E5"
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#attnGrad)"
@@ -143,7 +140,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                   type="monotone"
                   dataKey="negativeShare"
                   name="Negative %"
-                  stroke="#F43F5E"
+                  stroke="#E11D48"
                   strokeWidth={1.75}
                   fillOpacity={0}
                   isAnimationActive={false}
@@ -152,58 +149,55 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             </AreaChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </SurfaceCard>
 
-      {/* Expression Mix (7 classes) (5 cols) */}
-      <div className="lg:col-span-5 rounded-xl bg-[#0D131F] border border-slate-800/90 p-4 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">
-              Expression Mix (7-Class FER)
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              MobileNetV3 ONNX • Quality-gated faces excluded
-            </p>
-          </div>
-          <span className="px-2 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-mono text-slate-300">
-            Uncertain: {metrics.expressionMix.Uncertain}
+      {/* Right: Expressions Breakdown */}
+      <SurfaceCard className="lg:col-span-5 p-5">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <h3 className="text-sm font-semibold text-slate-900">Expressions</h3>
+          <span className="text-[11px] font-mono text-slate-500">
+            {metrics.expressionMix.Uncertain} gated
           </span>
         </div>
 
-        <div className="h-56 w-full">
+        <div className="h-52 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={expressionData}
               layout="vertical"
               margin={{ top: 2, right: 16, left: 6, bottom: 0 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" horizontal={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
               <XAxis
                 type="number"
                 domain={[0, 100]}
-                stroke="#64748B"
-                tick={{ fontSize: 10, fill: '#94A3B8' }}
+                stroke="#CBD5E1"
+                tick={{ fontSize: 10, fill: '#64748B' }}
                 unit="%"
+                axisLine={false}
+                tickLine={false}
               />
               <YAxis
                 type="category"
                 dataKey="name"
                 width={66}
-                stroke="#64748B"
-                tick={{ fontSize: 11, fill: '#CBD5E1' }}
+                stroke="#CBD5E1"
+                tick={{ fontSize: 11, fill: '#334155' }}
                 tickLine={false}
+                axisLine={false}
               />
               <Tooltip
                 formatter={(value: number) => [`${value}%`, 'Share']}
                 contentStyle={{
-                  backgroundColor: '#0A0F1A',
-                  borderColor: '#1E293B',
-                  borderRadius: '8px',
+                  backgroundColor: '#FFFFFF',
+                  borderColor: '#E2E8F0',
+                  borderRadius: '10px',
                   fontSize: '12px',
-                  color: '#F8FAFC',
+                  color: '#0F172A',
+                  boxShadow: '0 8px 20px -6px rgba(15, 23, 42, 0.12)',
                 }}
               />
-              <Bar dataKey="pct" radius={[0, 4, 4, 0]} barSize={14} isAnimationActive={false}>
+              <Bar dataKey="pct" radius={[0, 5, 5, 0]} barSize={13} isAnimationActive={false}>
                 {expressionData.map((entry) => (
                   <Cell key={entry.name} fill={entry.color} />
                 ))}
@@ -211,59 +205,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
-
-      {/* Zone Dwell Time & Spatial Attention Strip (12 cols) */}
-      <div className="lg:col-span-12 rounded-xl bg-[#0D131F] border border-slate-800/90 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-slate-100">
-              Region of Interest (ROI) &amp; Dwell Time Breakdown
-            </h3>
-          </div>
-          <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
-            <ShieldAlert className="w-3.5 h-3.5 text-slate-500" />
-            Aggregate spatial telemetry only — no individual tracking across cameras
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {zones.map((z) => (
-            <div
-              key={z.id}
-              className="rounded-lg bg-[#090E17] border border-slate-800/90 p-3.5 flex items-center justify-between gap-3"
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono font-semibold text-cyan-300">
-                    {z.id}
-                  </span>
-                  <span className="text-xs font-medium text-slate-200">{z.label}</span>
-                </div>
-                <div className="mt-2 flex items-center gap-3 text-[11px] text-slate-400">
-                  <span className="tabular-nums">
-                    <strong className="text-slate-200">{z.occupancy}</strong> active
-                  </span>
-                  <span className="flex items-center gap-1 tabular-nums">
-                    <Clock className="w-3 h-3 text-slate-500" />
-                    <strong className="text-slate-200">{z.avgDwellSec}s</strong> avg dwell
-                  </span>
-                </div>
-              </div>
-
-              <div className="text-right">
-                <div className="text-lg font-bold tabular-nums text-slate-100">
-                  {z.attentionRate}%
-                </div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-                  Attn • {z.dominantMood}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      </SurfaceCard>
     </div>
   );
 };

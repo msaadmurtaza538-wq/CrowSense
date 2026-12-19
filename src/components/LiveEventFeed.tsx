@@ -1,7 +1,7 @@
-import React from 'react';
-import { AlertTriangle, Bell, Info, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
 import { AlertEvent, FaceTrack } from '../types/crowdsense';
 import { EXPRESSION_COLORS } from '../utils/simulator';
+import { SurfaceCard } from './MotionPrimitives';
 
 interface LiveEventFeedProps {
   alerts: AlertEvent[];
@@ -9,54 +9,65 @@ interface LiveEventFeedProps {
 }
 
 export const LiveEventFeed: React.FC<LiveEventFeedProps> = ({ alerts, tracks }) => {
-  return (
-    <div className="flex flex-col gap-4 h-full">
-      {/* Event Alerts & Signals */}
-      <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 p-4 flex-1 flex flex-col min-h-[260px]">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-sm font-semibold text-slate-100">
-              Live Pipeline Signals
-            </h3>
-          </div>
-          <span className="text-[10px] font-mono text-slate-400">
-            AGGREGATE EVENTS
-          </span>
-        </div>
+  const [tab, setTab] = useState<'signals' | 'tracks'>('signals');
 
-        <div className="space-y-2 overflow-y-auto pr-1 max-h-[250px]">
+  return (
+    <SurfaceCard className="p-4 flex flex-col h-full min-h-[400px]">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+        <div className="flex items-center gap-1 bg-slate-100/80 p-0.5 rounded-lg">
+          <button
+            onClick={() => setTab('signals')}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              tab === 'signals'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Events ({alerts.length})
+          </button>
+          <button
+            onClick={() => setTab('tracks')}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              tab === 'tracks'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Tracks ({tracks.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Content */}
+      {tab === 'signals' ? (
+        <div className="flex-1 space-y-2.5 overflow-y-auto pr-1 max-h-[430px]">
           {alerts.length === 0 ? (
-            <div className="text-xs text-slate-500 py-8 text-center">
-              Monitoring crowd baseline… No anomalies detected.
+            <div className="h-full flex items-center justify-center text-xs text-slate-400 py-14">
+              No events yet.
             </div>
           ) : (
-            alerts.map((evt) => {
-              const style =
+            alerts.map((evt, idx) => {
+              const cardStyle =
                 evt.severity === 'critical'
-                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  ? 'border-l-rose-500 bg-rose-50/60 border-rose-100'
                   : evt.severity === 'warning'
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                  : 'bg-cyan-500/10 border-cyan-500/25 text-cyan-100';
+                  ? 'border-l-amber-500 bg-amber-50/60 border-amber-100'
+                  : 'border-l-indigo-500 bg-slate-50 border-slate-200/70';
               return (
                 <div
                   key={evt.id}
-                  className={`rounded-lg border p-2.5 text-xs ${style}`}
+                  className={`rounded-lg border border-l-[3px] p-3 text-xs transition-all duration-200 hover:translate-x-0.5 ${cardStyle} ${
+                    idx === 0 ? 'animate-slide-pop' : ''
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-semibold flex items-center gap-1.5">
-                      {evt.severity === 'critical' || evt.severity === 'warning' ? (
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <Info className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      {evt.category}
-                    </span>
-                    <span className="font-mono text-[10px] opacity-80">
+                    <span className="font-semibold text-slate-800">{evt.category}</span>
+                    <span className="font-mono text-[10px] text-slate-500">
                       {evt.timestamp}
                     </span>
                   </div>
-                  <p className="text-[11px] opacity-90 leading-relaxed">
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
                     {evt.message}
                   </p>
                 </div>
@@ -64,76 +75,42 @@ export const LiveEventFeed: React.FC<LiveEventFeedProps> = ({ alerts, tracks }) 
             })
           )}
         </div>
-      </div>
-
-      {/* Ephemeral Track Table */}
-      <div className="rounded-xl bg-[#0D131F] border border-slate-800/90 p-4 flex flex-col">
-        <div className="flex items-center justify-between mb-2.5">
-          <h3 className="text-sm font-semibold text-slate-100">
-            Ephemeral Face Tracks
-          </h3>
-          <span className="text-[10px] font-mono text-slate-400">
-            {tracks.length} ACTIVE
-          </span>
-        </div>
-
-        <div className="overflow-x-auto max-h-[230px] overflow-y-auto">
-          <table className="w-full text-left border-collapse text-[11px]">
+      ) : (
+        <div className="flex-1 overflow-x-auto overflow-y-auto max-h-[430px]">
+          <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-800 text-slate-400 font-mono">
-                <th className="py-1.5 pr-2">ID</th>
-                <th className="py-1.5 px-2">Expression</th>
-                <th className="py-1.5 px-2">Pose</th>
-                <th className="py-1.5 pl-2 text-right">Dwell</th>
+              <tr className="border-b border-slate-200 text-slate-500 font-medium">
+                <th className="py-2 pr-2">ID</th>
+                <th className="py-2 px-2">Mood</th>
+                <th className="py-2 px-2">Gaze</th>
+                <th className="py-2 pl-2 text-right">Dwell</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {tracks.slice(0, 10).map((t) => (
-                <tr key={t.trackId} className="hover:bg-slate-800/30">
-                  <td className="py-1.5 pr-2 font-mono text-slate-300">
-                    {t.trackId}
-                  </td>
-                  <td className="py-1.5 px-2">
-                    <span className="inline-flex items-center gap-1.5">
+            <tbody className="divide-y divide-slate-100">
+              {tracks.slice(0, 12).map((t) => (
+                <tr key={t.trackId} className="hover:bg-slate-50">
+                  <td className="py-2 pr-2 font-mono text-slate-700">{t.trackId}</td>
+                  <td className="py-2 px-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
                       <span
                         className="w-2 h-2 rounded-full"
                         style={{ backgroundColor: EXPRESSION_COLORS[t.expression] }}
                       />
-                      <span
-                        className={
-                          t.qualityGated ? 'text-slate-500 italic' : 'text-slate-200'
-                        }
-                      >
-                        {t.expression}
-                      </span>
+                      {t.expression}
                     </span>
                   </td>
-                  <td className="py-1.5 px-2 font-mono text-slate-400">
-                    {t.qualityGated
-                      ? '<20px'
-                      : t.headPose.facingScreen
-                      ? 'Facing'
-                      : `${t.headPose.yaw}°`}
+                  <td className="py-2 px-2 text-slate-600">
+                    {t.headPose.facingScreen ? 'Facing' : 'Away'}
                   </td>
-                  <td className="py-1.5 pl-2 text-right font-mono text-slate-300 tabular-nums">
-                    {t.dwellSeconds}s
+                  <td className="py-2 pl-2 text-right font-mono text-slate-500 tabular-nums">
+                    {t.dwellSeconds.toFixed(1)}s
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-
-        {/* Responsible Use Footer Note */}
-        <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-start gap-2 text-[10px] text-slate-400 leading-relaxed">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-          <span>
-            <strong>Responsible use:</strong> Facial expression is a noisy proxy.
-            CrowdSense reports aggregate trends with confidence indicators—never
-            identity verdicts.
-          </span>
-        </div>
-      </div>
-    </div>
+      )}
+    </SurfaceCard>
   );
 };
