@@ -459,10 +459,10 @@ export class RealVideoFacePipeline {
       }
       detections = best.detections;
     } else {
-      // Downscale frame for fast webcam inference; keep higher resolution for crowd video
+      // Downscale frame for smooth real-time inference without freezing video playback
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      const maxInfWidth = fastMode ? 416 : 800;
+      const maxInfWidth = fastMode ? 416 : 640;
       const scale = vw > maxInfWidth ? maxInfWidth / vw : 1;
       const infW = Math.max(64, Math.round(vw * scale));
       const infH = Math.max(64, Math.round(vh * scale));
@@ -476,68 +476,56 @@ export class RealVideoFacePipeline {
         this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
       }
 
-      if (fastMode) {
-        await this.ensureTinyLoaded();
-        const tinyOpts = new faceapi.TinyFaceDetectorOptions({
-          inputSize: 224,
-          scoreThreshold: Math.min(minConfidence, 0.22),
-        });
-        let results = await faceapi
+      await this.ensureTinyLoaded();
+      const tinyOpts = new faceapi.TinyFaceDetectorOptions({
+        inputSize: fastMode ? 224 : 416,
+        scoreThreshold: Math.min(minConfidence, 0.20),
+      });
+      let results = await faceapi
+        .detectAllFaces(this.offscreenCanvas, tinyOpts)
+        .withFaceLandmarks(true)
+        .withFaceExpressions();
+
+      // Fallback for backlit/low-contrast webcam frames if tiny detector misses
+      if (fastMode && results.length === 0 && this.offscreenCtx) {
+        this.offscreenCtx.filter = 'brightness(1.14) contrast(1.18)';
+        this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
+        this.offscreenCtx.filter = 'none';
+        results = await faceapi
           .detectAllFaces(this.offscreenCanvas, tinyOpts)
           .withFaceLandmarks(true)
           .withFaceExpressions();
 
-        // Fallback for backlit/low-contrast webcam frames if tiny detector misses
-        if (results.length === 0 && this.offscreenCtx) {
-          this.offscreenCtx.filter = 'brightness(1.14) contrast(1.18)';
-          this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
-          this.offscreenCtx.filter = 'none';
+        if (results.length === 0 && this.modelsLoaded) {
+          const ssdOpts = new faceapi.SsdMobilenetv1Options({
+            minConfidence: 0.22,
+            maxResults: 10,
+          });
           results = await faceapi
-            .detectAllFaces(this.offscreenCanvas, tinyOpts)
-            .withFaceLandmarks(true)
+            .detectAllFaces(this.offscreenCanvas, ssdOpts)
+            .withFaceLandmarks()
             .withFaceExpressions();
-
-          if (results.length === 0 && this.modelsLoaded) {
-            const ssdOpts = new faceapi.SsdMobilenetv1Options({
-              minConfidence: 0.22,
-              maxResults: 10,
-            });
-            results = await faceapi
-              .detectAllFaces(this.offscreenCanvas, ssdOpts)
-              .withFaceLandmarks()
-              .withFaceExpressions();
-          }
         }
-
-        detections = results.map((r) => {
-          const b = r.detection.box;
-          const pose = estimatePoseFrom68Landmarks(r.landmarks.positions);
-          const expr = mapFaceApiExpression(r.expressions, r.landmarks.positions);
-          return {
-            x: Math.max(0, b.x / infW),
-            y: Math.max(0, b.y / infH),
-            w: Math.min(1, b.width / infW),
-            h: Math.min(1, b.height / infH),
-            pixelSize: Math.round(Math.min(b.width, b.height) / scale),
-            confidence: Number(r.detection.score.toFixed(2)),
-            yaw: pose.yaw,
-            pitch: pose.pitch,
-            facingScreen: pose.facingScreen,
-            expression: expr.expression,
-            exprConfidence: expr.confidence,
-          };
-        });
-      } else {
-        // High-precision multi-scale detection (full frame + 2x2 overlapping tiles) for public/crowd video
-        const multiDets = await this.detectMultiScaleOnCanvas(
-          this.offscreenCanvas,
-          Math.min(minConfidence, 0.22)
-        );
-        detections = multiDets.map((d) => ({
-          ...d,
-          pixelSize: Math.round(d.pixelSize / scale),
-        }));
       }
+
+      detections = results.map((r) => {
+        const b = r.detection.box;
+        const pose = estimatePoseFrom68Landmarks(r.landmarks.positions);
+        const expr = mapFaceApiExpression(r.expressions, r.landmarks.positions);
+        return {
+          x: Math.max(0, b.x / infW),
+          y: Math.max(0, b.y / infH),
+          w: Math.min(1, b.width / infW),
+          h: Math.min(1, b.height / infH),
+          pixelSize: Math.round(Math.min(b.width, b.height) / scale),
+          confidence: Number(r.detection.score.toFixed(2)),
+          yaw: pose.yaw,
+          pitch: pose.pitch,
+          facingScreen: pose.facingScreen,
+          expression: expr.expression,
+          exprConfidence: expr.confidence,
+        };
+      });
     }
 
     const nowMs = performance.now();

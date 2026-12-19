@@ -110,11 +110,8 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
     }
     pipelineRef.current.resetTracks();
     setModelLoading(true);
-    const loadPromise =
-      sourceMode === 'webcam'
-        ? pipelineRef.current.ensureTinyLoaded()
-        : pipelineRef.current.ensureLoaded();
-    loadPromise
+    pipelineRef.current
+      .ensureTinyLoaded()
       .then(() => {
         if (active) setModelLoading(false);
       })
@@ -133,7 +130,7 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
             video,
             context,
             sourceMode === 'webcam' ? 'webcam://local-device' : 'file://uploaded-video',
-            sourceMode === 'webcam' ? 0.22 : 0.28,
+            sourceMode === 'webcam' ? 0.22 : 0.20,
             sourceMode === 'webcam',
             renderFpsRef.current
           );
@@ -147,11 +144,12 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
         }
       }
       if (active) {
-        timerId = window.setTimeout(runInferenceTick, 75);
+        // Give the browser plenty of idle time between inference ticks so video & 60fps UI stay smooth
+        timerId = window.setTimeout(runInferenceTick, sourceMode === 'webcam' ? 90 : 140);
       }
     };
 
-    timerId = window.setTimeout(runInferenceTick, 75);
+    timerId = window.setTimeout(runInferenceTick, 90);
 
     return () => {
       active = false;
@@ -164,6 +162,9 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
     pipelineRef.current.setCachedIndex(null);
     setVideoUrl('/viva-demo.mp4');
     onSourceModeChange('video');
+    window.requestAnimationFrame(() => {
+      videoRef.current?.play().catch(() => {});
+    });
   };
 
   const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
