@@ -123,3 +123,91 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
     </span>
   );
 };
+
+interface LivePulseDotProps {
+  color?: 'indigo' | 'emerald' | 'rose' | 'sky';
+  active?: boolean;
+  className?: string;
+}
+
+const DOT_COLOR_MAP: Record<NonNullable<LivePulseDotProps['color']>, { ring: string; core: string }> = {
+  indigo: { ring: 'bg-indigo-400', core: 'bg-indigo-600' },
+  emerald: { ring: 'bg-emerald-400', core: 'bg-emerald-500' },
+  rose: { ring: 'bg-rose-500', core: 'bg-rose-600' },
+  sky: { ring: 'bg-sky-400', core: 'bg-sky-500' },
+};
+
+/**
+ * Live radar-ping indicator dot for streaming & telemetry status.
+ */
+export const LivePulseDot: React.FC<LivePulseDotProps> = ({
+  color = 'emerald',
+  active = true,
+  className = '',
+}) => {
+  const palette = DOT_COLOR_MAP[color];
+  return (
+    <span className={`relative inline-flex h-2 w-2 ${className}`}>
+      {active && (
+        <span
+          className={`animate-radar-ping absolute inline-flex h-full w-full rounded-full ${palette.ring}`}
+        />
+      )}
+      <span className={`relative inline-flex rounded-full h-2 w-2 ${palette.core}`} />
+    </span>
+  );
+};
+
+interface LiveTelemetryWaveProps {
+  active?: boolean;
+  className?: string;
+}
+
+/**
+ * Compact 4-bar equalizer wave that pulses while live telemetry is streaming.
+ */
+export const LiveTelemetryWave: React.FC<LiveTelemetryWaveProps> = ({
+  active = true,
+  className = '',
+}) => {
+  const barAnims = ['animate-eq-1', 'animate-eq-2', 'animate-eq-3', 'animate-eq-4'];
+  return (
+    <span className={`inline-flex items-end gap-[2px] h-3 ${className}`} aria-hidden="true">
+      {barAnims.map((anim, idx) => (
+        <span
+          key={idx}
+          className={`w-[2px] h-full rounded-full bg-gradient-to-t from-indigo-600 to-sky-400 origin-bottom transition-transform duration-300 ${
+            active ? anim : 'scale-y-[0.3] opacity-50'
+          }`}
+        />
+      ))}
+    </span>
+  );
+};
+
+interface AnimatedProgressBarProps {
+  percent: number;
+  gradientClass?: string;
+  className?: string;
+}
+
+/**
+ * Smoothly animated metric bar with a subtle moving light sheen.
+ */
+export const AnimatedProgressBar: React.FC<AnimatedProgressBarProps> = ({
+  percent,
+  gradientClass = 'from-indigo-500 via-sky-500 to-violet-500',
+  className = '',
+}) => {
+  const clamped = Math.max(4, Math.min(100, Math.round(percent)));
+  return (
+    <div className={`relative h-1.5 w-full rounded-full bg-slate-100 overflow-hidden ${className}`}>
+      <div
+        style={{ width: `${clamped}%` }}
+        className={`relative h-full rounded-full bg-gradient-to-r ${gradientClass} transition-all duration-500 ease-out overflow-hidden`}
+      >
+        <span className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-sheen" />
+      </div>
+    </div>
+  );
+};
