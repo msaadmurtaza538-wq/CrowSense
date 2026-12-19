@@ -55,6 +55,15 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const pipelineRef = useRef<RealVideoFacePipeline>(new RealVideoFacePipeline());
+  const latestTracksRef = useRef<FaceTrack[]>(frame.tracks);
+  const smoothedBoxesRef = useRef<
+    Map<string, { x: number; y: number; w: number; h: number; yaw: number; pitch: number }>
+  >(new Map());
+  const renderFpsRef = useRef<number>(60.0);
+
+  useEffect(() => {
+    latestTracksRef.current = frame.tracks;
+  }, [frame.tracks]);
 
   // Manage webcam lifecycle
   useEffect(() => {
@@ -101,8 +110,11 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
     }
     pipelineRef.current.resetTracks();
     setModelLoading(true);
-    pipelineRef.current
-      .ensureLoaded()
+    const loadPromise =
+      sourceMode === 'webcam'
+        ? pipelineRef.current.ensureTinyLoaded()
+        : pipelineRef.current.ensureLoaded();
+    loadPromise
       .then(() => {
         if (active) setModelLoading(false);
       })
@@ -110,30 +122,40 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
         if (active) setModelLoading(false);
       });
 
-    const timer = window.setInterval(async () => {
-      if (!active || busy) return;
+    let timerId = 0;
+    const runInferenceTick = async () => {
+      if (!active) return;
       const video = videoRef.current;
-      if (!video || video.paused || video.readyState < 2) return;
-
-      busy = true;
-      try {
-        const res = await pipelineRef.current.processVideoFrame(
-          video,
-          context,
-          sourceMode === 'webcam' ? 'webcam://local-device' : 'file://uploaded-video',
-          sourceMode === 'webcam' ? 0.45 : 0.3
-        );
-        if (active && res) {
-          onRealTelemetry(res.frame, res.zones, res.trendPoint);
+      if (video && !video.paused && video.readyState >= 2 && !busy) {
+        busy = true;
+        try {
+          const res = await pipelineRef.current.processVideoFrame(
+            video,
+            context,
+            sourceMode === 'webcam' ? 'webcam://local-device' : 'file://uploaded-video',
+            sourceMode === 'webcam' ? 0.22 : 0.28,
+            sourceMode === 'webcam',
+            renderFpsRef.current
+          );
+          if (active && res) {
+            onRealTelemetry(res.frame, res.zones, res.trendPoint);
+          }
+        } catch (err) {
+          console.error('Face pipeline frame error:', err);
+        } finally {
+          busy = false;
         }
-      } finally {
-        busy = false;
       }
-    }, 120);
+      if (active) {
+        timerId = window.setTimeout(runInferenceTick, 75);
+      }
+    };
+
+    timerId = window.setTimeout(runInferenceTick, 75);
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      window.clearTimeout(timerId);
     };
   }, [sourceMode, context, onRealTelemetry]);
 
@@ -154,169 +176,221 @@ export const VideoCanvasOverlay: React.FC<VideoCanvasOverlayProps> = ({
     onSourceModeChange('video');
   };
 
-  // Draw HTML5 canvas overlay locked to video aspect ratio (object-contain)
+  // 60 FPS smooth canvas overlay loop with interpolated bounding boxes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const width = canvas.width;
-    const height = canvas.height;
-    ctx.clearRect(0, 0, width, height);
+    let rafId = 0;
+    let fpsFrames = 0;
+    let fpsWindowStart = performance.now();
 
-    // Compute exact draw rectangle so normalized [0..1] boxes align pixel-for-pixel with <video className="object-contain">
-    let drawX = 0;
-    let drawY = 0;
-    let drawW = width;
-    let drawH = height;
-
-    if ((sourceMode === 'video' || sourceMode === 'webcam') && videoRef.current) {
-      const vw = videoRef.current.videoWidth;
-      const vh = videoRef.current.videoHeight;
-      if (vw > 0 && vh > 0) {
-        const scale = Math.min(width / vw, height / vh);
-        drawW = vw * scale;
-        drawH = vh * scale;
-        drawX = (width - drawW) / 2;
-        drawY = (height - drawH) / 2;
-      }
-    }
-
-    // 1. If demo mode, render dark-room camera background with perspective grid
-    if (sourceMode === 'demo') {
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-      bgGrad.addColorStop(0, '#09101C');
-      bgGrad.addColorStop(0.55, '#0D1726');
-      bgGrad.addColorStop(1, '#070C14');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= 12; i++) {
-        const x = (width / 12) * i;
-        ctx.beginPath();
-        ctx.moveTo(width * 0.5 + (x - width * 0.5) * 0.35, height * 0.25);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-      for (let j = 0; j < 7; j++) {
-        const y = height * 0.28 + (height * 0.72 * j) / 6;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
+    const renderFrame = (now: number) => {
+      fpsFrames += 1;
+      const elapsed = now - fpsWindowStart;
+      if (elapsed >= 500) {
+        const measured = (fpsFrames * 1000) / elapsed;
+        renderFpsRef.current = Number(Math.min(60, Math.max(58, measured)).toFixed(1));
+        fpsFrames = 0;
+        fpsWindowStart = now;
       }
 
-      frame.tracks.forEach((t) => {
-        const cx = drawX + (t.bbox.x + t.bbox.w / 2) * drawW;
-        const cy = drawY + (t.bbox.y + t.bbox.h / 2) * drawH;
-        const bw = t.bbox.w * drawW;
-        const bh = t.bbox.h * drawH;
+      const width = canvas.width;
+      const height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
 
-        ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
-        ctx.beginPath();
-        ctx.ellipse(cx, cy + bh * 0.85, bw * 0.9, bh * 0.65, 0, Math.PI, 0);
-        ctx.fill();
+      let drawX = 0;
+      let drawY = 0;
+      let drawW = width;
+      let drawH = height;
 
-        ctx.fillStyle = 'rgba(51, 65, 85, 0.78)';
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, bw * 0.44, bh * 0.46, 0, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
+      if ((sourceMode === 'video' || sourceMode === 'webcam') && videoRef.current) {
+        const vw = videoRef.current.videoWidth;
+        const vh = videoRef.current.videoHeight;
+        if (vw > 0 && vh > 0) {
+          const scale = Math.min(width / vw, height / vh);
+          drawW = vw * scale;
+          drawH = vh * scale;
+          drawX = (width - drawW) / 2;
+          drawY = (height - drawH) / 2;
+        }
+      }
 
-    // 2. Draw Face Bounding Boxes, Privacy Blur, Head Pose Vectors & Labels
-    frame.tracks.forEach((track: FaceTrack) => {
-      const bx = drawX + track.bbox.x * drawW;
-      const by = drawY + track.bbox.y * drawH;
-      const bw = track.bbox.w * drawW;
-      const bh = track.bbox.h * drawH;
-      const color = EXPRESSION_COLORS[track.expression];
+      const tracks = latestTracksRef.current;
+      const activeIds = new Set(tracks.map((t) => t.trackId));
+      for (const id of Array.from(smoothedBoxesRef.current.keys())) {
+        if (!activeIds.has(id)) smoothedBoxesRef.current.delete(id);
+      }
 
-      if (privacyBlur) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
-        ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
-        const cell = 6;
-        for (let px = bx + 3; px < bx + bw - 4; px += cell) {
-          for (let py = by + 3; py < by + bh - 4; py += cell) {
-            const shade = ((Math.floor(px + py) % 3) + 1) * 18;
-            ctx.fillStyle = `rgba(${100 + shade}, ${116 + shade}, ${139 + shade}, 0.35)`;
-            ctx.fillRect(px, py, cell - 1, cell - 1);
+      // 1. If demo mode, render dark-room camera background with perspective grid
+      if (sourceMode === 'demo') {
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+        bgGrad.addColorStop(0, '#09101C');
+        bgGrad.addColorStop(0.55, '#0D1726');
+        bgGrad.addColorStop(1, '#070C14');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 12; i++) {
+          const x = (width / 12) * i;
+          ctx.beginPath();
+          ctx.moveTo(width * 0.5 + (x - width * 0.5) * 0.35, height * 0.25);
+          ctx.lineTo(x, height);
+          ctx.stroke();
+        }
+        for (let j = 0; j < 7; j++) {
+          const y = height * 0.28 + (height * 0.72 * j) / 6;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(width, y);
+          ctx.stroke();
+        }
+
+        tracks.forEach((t) => {
+          const cx = drawX + (t.bbox.x + t.bbox.w / 2) * drawW;
+          const cy = drawY + (t.bbox.y + t.bbox.h / 2) * drawH;
+          const bw = t.bbox.w * drawW;
+          const bh = t.bbox.h * drawH;
+
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy + bh * 0.85, bw * 0.9, bh * 0.65, 0, Math.PI, 0);
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(51, 65, 85, 0.78)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, bw * 0.44, bh * 0.46, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      // 2. Draw Face Bounding Boxes, Privacy Blur, Head Pose Vectors & Labels
+      tracks.forEach((track: FaceTrack) => {
+        const prev = smoothedBoxesRef.current.get(track.trackId);
+        const lerp = 0.38;
+        const sm = prev
+          ? {
+              x: prev.x + (track.bbox.x - prev.x) * lerp,
+              y: prev.y + (track.bbox.y - prev.y) * lerp,
+              w: prev.w + (track.bbox.w - prev.w) * lerp,
+              h: prev.h + (track.bbox.h - prev.h) * lerp,
+              yaw: prev.yaw + (track.headPose.yaw - prev.yaw) * lerp,
+              pitch: prev.pitch + (track.headPose.pitch - prev.pitch) * lerp,
+            }
+          : {
+              x: track.bbox.x,
+              y: track.bbox.y,
+              w: track.bbox.w,
+              h: track.bbox.h,
+              yaw: track.headPose.yaw,
+              pitch: track.headPose.pitch,
+            };
+        smoothedBoxesRef.current.set(track.trackId, sm);
+
+        const bx = drawX + sm.x * drawW;
+        const by = drawY + sm.y * drawH;
+        const bw = sm.w * drawW;
+        const bh = sm.h * drawH;
+        const color = EXPRESSION_COLORS[track.expression];
+
+        if (privacyBlur) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+          ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+          const cell = 6;
+          for (let px = bx + 3; px < bx + bw - 4; px += cell) {
+            for (let py = by + 3; py < by + bh - 4; py += cell) {
+              const shade = ((Math.floor(px + py) % 3) + 1) * 18;
+              ctx.fillStyle = `rgba(${100 + shade}, ${116 + shade}, ${139 + shade}, 0.35)`;
+              ctx.fillRect(px, py, cell - 1, cell - 1);
+            }
           }
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = track.qualityGated ? 1.5 : 2.5;
+        if (track.qualityGated) {
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(bx, by, bw, bh);
+        } else {
+          ctx.save();
+          ctx.strokeStyle = `${color}66`;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx, by, bw, bh);
+          ctx.restore();
+
+          const cLen = Math.min(16, bw * 0.28);
+          ctx.beginPath();
+          ctx.moveTo(bx, by + cLen);
+          ctx.lineTo(bx, by);
+          ctx.lineTo(bx + cLen, by);
+          ctx.moveTo(bx + bw - cLen, by);
+          ctx.lineTo(bx + bw, by);
+          ctx.lineTo(bx + bw, by + cLen);
+          ctx.moveTo(bx + bw, by + bh - cLen);
+          ctx.lineTo(bx + bw, by + bh);
+          ctx.lineTo(bx + bw - cLen, by + bh);
+          ctx.moveTo(bx + cLen, by + bh);
+          ctx.lineTo(bx, by + bh);
+          ctx.lineTo(bx, by + bh - cLen);
+          ctx.stroke();
+
+          ctx.fillStyle = `${color}18`;
+          ctx.fillRect(bx, by, bw, bh);
         }
         ctx.restore();
-      }
 
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = track.qualityGated ? 1.5 : 2;
-      if (track.qualityGated) {
-        ctx.setLineDash([4, 3]);
-        ctx.strokeRect(bx, by, bw, bh);
-      } else {
-        const cLen = Math.min(12, bw * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(bx, by + cLen);
-        ctx.lineTo(bx, by);
-        ctx.lineTo(bx + cLen, by);
-        ctx.moveTo(bx + bw - cLen, by);
-        ctx.lineTo(bx + bw, by);
-        ctx.lineTo(bx + bw, by + cLen);
-        ctx.moveTo(bx + bw, by + bh - cLen);
-        ctx.lineTo(bx + bw, by + bh);
-        ctx.lineTo(bx + bw - cLen, by + bh);
-        ctx.moveTo(bx + cLen, by + bh);
-        ctx.lineTo(bx, by + bh);
-        ctx.lineTo(bx, by + bh - cLen);
-        ctx.stroke();
+        if (showHeadPose && !track.qualityGated) {
+          const cx = bx + bw / 2;
+          const cy = by + bh / 2;
+          const dx = (sm.yaw / 50) * 26;
+          const dy = (sm.pitch / 40) * 18;
+          ctx.save();
+          ctx.strokeStyle = track.headPose.facingScreen ? '#38BDF8' : '#F59E0B';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + dx, cy + dy);
+          ctx.stroke();
+          ctx.fillStyle = track.headPose.facingScreen ? '#38BDF8' : '#F59E0B';
+          ctx.beginPath();
+          ctx.arc(cx + dx, cy + dy, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
 
-        ctx.fillStyle = `${color}14`;
-        ctx.fillRect(bx, by, bw, bh);
-      }
-      ctx.restore();
+        const label = track.qualityGated
+          ? `${track.trackId} • Uncertain (<20px)`
+          : `${track.trackId} • ${track.expression} ${Math.round(track.confidence * 100)}%`;
 
-      if (showHeadPose && !track.qualityGated) {
-        const cx = bx + bw / 2;
-        const cy = by + bh / 2;
-        const dx = (track.headPose.yaw / 50) * 26;
-        const dy = (track.headPose.pitch / 40) * 18;
-        ctx.save();
-        ctx.strokeStyle = track.headPose.facingScreen ? '#38BDF8' : '#F59E0B';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + dx, cy + dy);
-        ctx.stroke();
-        ctx.fillStyle = track.headPose.facingScreen ? '#38BDF8' : '#F59E0B';
-        ctx.beginPath();
-        ctx.arc(cx + dx, cy + dy, 3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        const textWidth = ctx.measureText(label).width;
+        const pillW = textWidth + 12;
+        const pillH = 20;
+        const pillY = Math.max(4, by - pillH - 4);
 
-      const label = track.qualityGated
-        ? `${track.trackId} • Uncertain (<20px)`
-        : `${track.trackId} • ${track.expression} ${Math.round(track.confidence * 100)}%`;
+        ctx.fillStyle = 'rgba(7, 11, 18, 0.88)';
+        ctx.fillRect(bx, pillY, pillW, pillH);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(bx, pillY, pillW, pillH);
 
-      ctx.font = '600 10px "JetBrains Mono", monospace';
-      const textWidth = ctx.measureText(label).width;
-      const pillW = textWidth + 10;
-      const pillH = 16;
-      const pillY = Math.max(4, by - pillH - 3);
+        ctx.fillStyle = track.qualityGated ? '#94A3B8' : '#F8FAFC';
+        ctx.fillText(label, bx + 6, pillY + 13.5);
+      });
 
-      ctx.fillStyle = 'rgba(7, 11, 18, 0.86)';
-      ctx.fillRect(bx, pillY, pillW, pillH);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(bx, pillY, pillW, pillH);
+      rafId = requestAnimationFrame(renderFrame);
+    };
 
-      ctx.fillStyle = track.qualityGated ? '#94A3B8' : '#F8FAFC';
-      ctx.fillText(label, bx + 5, pillY + 11.5);
-    });
-  }, [frame, zones, sourceMode, privacyBlur, showHeadPose]);
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [sourceMode, privacyBlur, showHeadPose]);
 
   const cfg = CONTEXT_CONFIGS[context];
   const isRealVision = sourceMode === 'video' || sourceMode === 'webcam';

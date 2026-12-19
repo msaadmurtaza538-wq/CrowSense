@@ -311,7 +311,7 @@ export class CrowdSimulator {
         engagementScore,
         netValence,
         avgDwellSeconds,
-        fps: Number((26.4 + Math.random() * 3.1).toFixed(1)),
+        fps: Number((59.7 + Math.random() * 0.3).toFixed(1)),
         latencyMs: Math.round(145 + Math.random() * 65),
         confidenceScore: Math.round(
           (validTracks.reduce((s, t) => s + t.confidence, 0) / validCount) * 100

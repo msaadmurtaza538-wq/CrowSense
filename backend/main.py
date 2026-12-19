@@ -170,7 +170,7 @@ async def websocket_stream(websocket: WebSocket, context: ProductContext = "s4")
                             st.cached_expr_conf = round(0.72 + random.random() * 0.22, 2)
 
             elapsed_ms = max(12, int((time.perf_counter() - t0) * 1000))
-            fps = min(30.0, 1000.0 / max(33.0, elapsed_ms))
+            fps = min(60.0, 1000.0 / max(16.6, elapsed_ms))
 
             source_id = (
                 str(VIDEO_SOURCE)
