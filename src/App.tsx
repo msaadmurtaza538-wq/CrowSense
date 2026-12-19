@@ -6,6 +6,7 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { LiveEventFeed } from './components/LiveEventFeed';
 import { SessionReportsView } from './components/SessionReportsView';
 import { UpscalerView } from './components/UpscalerView';
+import { AmbientBackground } from './components/AmbientBackground';
 import {
   AlertEvent,
   CameraSourceMode,
@@ -413,12 +414,7 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[#F6F8FC] text-slate-900 flex flex-col overflow-x-hidden">
-      {/* Vibrant Floating Pastel Orbs */}
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        <div className="absolute -top-32 -left-24 w-[480px] h-[480px] rounded-full bg-gradient-to-br from-indigo-300/35 via-sky-200/30 to-transparent blur-[90px] animate-orb-float" />
-        <div className="absolute top-1/3 -right-32 w-[440px] h-[440px] rounded-full bg-gradient-to-tl from-violet-300/30 via-fuchsia-200/25 to-transparent blur-[100px] animate-orb-float-reverse" />
-        <div className="absolute -bottom-32 left-1/3 w-[420px] h-[420px] rounded-full bg-gradient-to-tr from-emerald-200/30 via-cyan-200/25 to-transparent blur-[95px] animate-orb-float" />
-      </div>
+      <AmbientBackground />
 
       <TopBar
         context={context}
