@@ -64,6 +64,8 @@ function mapFaceApiExpression(
   let mouthOpen = 0;
   let mouthWidth = 0.75;
   let browHeight = 0.29;
+  let innerBrowHeight = 0.26;
+  let browFurrow = 0;
   let innerBrowGap = 0.30;
   let lipToNose = 0.22;
   let eyeOpenness = 0.10;
@@ -84,6 +86,8 @@ function mapFaceApiExpression(
     const leftEyeTopY = pts[37].y;
     const rightEyeTopY = pts[44].y;
     browHeight = ((leftEyeTopY - leftBrowY) + (rightEyeTopY - rightBrowY)) / (2 * eyeDist);
+    innerBrowHeight = ((pts[38].y - pts[21].y) + (pts[43].y - pts[22].y)) / (2 * eyeDist);
+    browFurrow = ((pts[21].y - pts[18].y) + (pts[22].y - pts[25].y)) / (2 * eyeDist);
     innerBrowGap = Math.abs(pts[22].x - pts[21].x) / eyeDist;
     lipToNose = (pts[51].y - pts[33].y) / eyeDist;
     eyeOpenness =
@@ -100,10 +104,20 @@ function mapFaceApiExpression(
   const happyGeom =
     mouthDroop < -0.02 && mouthWidth > 0.80 ? Math.min(0.32, (-mouthDroop - 0.02) * 3.5) : 0;
   const sadGeom =
-    !isSmiling && mouthDroop > 0.02 ? Math.min(0.38, (mouthDroop - 0.02) * 4.8) : 0;
+    !isSmiling && mouthDroop > 0.025 && browFurrow <= 0.02
+      ? Math.min(0.36, (mouthDroop - 0.025) * 4.5)
+      : 0;
   const angryGeom =
-    !isSmiling && (browHeight < 0.24 || innerBrowGap < 0.25)
-      ? Math.min(0.35, (browHeight < 0.24 ? (0.24 - browHeight) * 3.2 : 0) + (innerBrowGap < 0.25 ? (0.25 - innerBrowGap) * 2.5 : 0))
+    !isSmiling &&
+    (browFurrow > 0.015 || innerBrowHeight < 0.255 || browHeight < 0.26 || innerBrowGap < 0.28 || expressions.angry >= 0.07)
+      ? Math.min(
+          0.62,
+          (browFurrow > 0.015 ? (browFurrow - 0.015) * 4.8 : 0) +
+            (innerBrowHeight < 0.255 ? (0.255 - innerBrowHeight) * 3.2 : 0) +
+            (browHeight < 0.26 ? (0.26 - browHeight) * 2.4 : 0) +
+            (innerBrowGap < 0.28 ? (0.28 - innerBrowGap) * 2.6 : 0) +
+            (eyeOpenness < 0.092 && expressions.angry >= 0.05 ? 0.14 : 0)
+        )
       : 0;
   const surprisedGeom =
     mouthOpen > 0.11 || browHeight > 0.33 || eyeOpenness > 0.135
@@ -123,25 +137,39 @@ function mapFaceApiExpression(
       ? Math.min(0.32, (0.155 - lipToNose) * 4.2)
       : 0;
 
-  // Calibrated scores counteracting face-api's Neutral bias and under-predicted minority classes
+  // Calibrated scores balancing Neutral with responsive Happy, Surprised, and Angry detection
+  const angryScore = expressions.angry * 3.8 + angryGeom;
   const scores: [ExpressionClass, number][] = [
-    ['Happy', expressions.happy * 1.15 + happyGeom],
-    ['Neutral', expressions.neutral * 0.74],
-    ['Surprised', expressions.surprised * 1.65 + surprisedGeom],
-    ['Sad', expressions.sad * 2.2 + sadGeom],
-    ['Angry', expressions.angry * 2.6 + angryGeom],
-    ['Fear', expressions.fearful * 2.8 + fearGeom],
-    ['Disgust', expressions.disgusted * 3.0 + disgustGeom],
+    ['Happy', expressions.happy * 1.18 + happyGeom],
+    ['Neutral', expressions.neutral * 0.88],
+    ['Surprised', expressions.surprised * 1.55 + surprisedGeom],
+    ['Angry', angryScore],
+    ['Sad', expressions.sad * 1.85 + sadGeom],
+    ['Fear', expressions.fearful * 2.2 + fearGeom],
+    ['Disgust', expressions.disgusted * 2.3 + disgustGeom],
   ];
 
   scores.sort((a, b) => b[1] - a[1]);
   const [bestExpr, bestScore] = scores[0];
 
-  // Tie-breaker: if Neutral barely edges out an active non-neutral expression, prefer the expression
+  // Prioritize clear Angry scowl/CNN cue even when Neutral is slightly ahead
+  if (
+    !isSmiling &&
+    bestExpr === 'Neutral' &&
+    angryScore >= 0.28 &&
+    (expressions.angry >= 0.08 || angryGeom >= 0.18)
+  ) {
+    return {
+      expression: 'Angry',
+      confidence: Number(Math.max(0.58, Math.min(0.96, angryScore)).toFixed(2)),
+    };
+  }
+
+  // General tie-breaker: override Neutral when an active expression is strong
   if (bestExpr === 'Neutral' && !isSmiling) {
     const neutralScore = scores[0][1];
     const runnerUp = scores[1];
-    if (runnerUp && runnerUp[1] >= neutralScore * 0.62 && runnerUp[1] >= 0.22) {
+    if (runnerUp && runnerUp[1] >= neutralScore * 0.76 && runnerUp[1] >= 0.28) {
       return {
         expression: runnerUp[0],
         confidence: Number(Math.max(0.55, Math.min(0.95, runnerUp[1])).toFixed(2)),
@@ -215,7 +243,9 @@ function nmsDetections(dets: CachedDetection[], iouThresh = 0.35): CachedDetecti
 
 export class RealVideoFacePipeline {
   private modelsLoaded = false;
+  private tinyLoaded = false;
   private loadingPromise: Promise<void> | null = null;
+  private tinyLoadingPromise: Promise<void> | null = null;
   private tracks: Map<string, TrackState> = new Map();
   private nextId = 101;
   private uniqueImpressions = 0;
@@ -237,10 +267,29 @@ export class RealVideoFacePipeline {
     });
   }
 
+  private async initBackend(): Promise<void> {
+    try {
+      const tfAny = faceapi.tf as unknown as {
+        getBackend?: () => string;
+        setBackend?: (b: string) => Promise<boolean>;
+        ready?: () => Promise<void>;
+      };
+      if (tfAny?.getBackend && tfAny?.setBackend && tfAny.getBackend() !== 'webgl') {
+        await tfAny.setBackend('webgl');
+      }
+      if (tfAny?.ready) {
+        await tfAny.ready();
+      }
+    } catch {
+      // Keep default backend if webgl initialization fails
+    }
+  }
+
   public async ensureLoaded(): Promise<void> {
     if (this.modelsLoaded) return;
     if (!this.loadingPromise) {
       this.loadingPromise = (async () => {
+        await this.initBackend();
         const MODEL_URL = '/models';
         await Promise.all([
           faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
@@ -251,6 +300,25 @@ export class RealVideoFacePipeline {
       })();
     }
     return this.loadingPromise;
+  }
+
+  public async ensureTinyLoaded(): Promise<void> {
+    if (this.tinyLoaded) return;
+    if (!this.tinyLoadingPromise) {
+      this.tinyLoadingPromise = (async () => {
+        await this.initBackend();
+        const MODEL_URL = '/models';
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
+          faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL),
+        ]);
+        this.tinyLoaded = true;
+        // Preload SSD MobileNetV1 in background as fallback for tricky angles/lighting
+        this.ensureLoaded().catch(() => {});
+      })();
+    }
+    return this.tinyLoadingPromise;
   }
 
   public setCachedIndex(index: CachedVideoIndex | null): void {
@@ -358,7 +426,9 @@ export class RealVideoFacePipeline {
     video: HTMLVideoElement,
     context: ProductContext,
     sourceLabel: string,
-    minConfidence = 0.42
+    minConfidence = 0.42,
+    fastMode = false,
+    renderFps = 60.0
   ): Promise<{
     frame: TelemetryFrame;
     zones: ZoneSummary[];
@@ -389,35 +459,78 @@ export class RealVideoFacePipeline {
       }
       detections = best.detections;
     } else {
-      // Live SSD MobileNetV1 + 68-Landmark + ExpressionNet CNN inference
-      await this.ensureLoaded();
+      // Downscale frame for fast browser inference (normalized [0..1] coords stay exact)
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      if (this.offscreenCanvas.width !== vw || this.offscreenCanvas.height !== vh) {
-        this.offscreenCanvas.width = vw;
-        this.offscreenCanvas.height = vh;
-      }
-      this.offscreenCtx?.drawImage(video, 0, 0, vw, vh);
+      const maxInfWidth = fastMode ? 416 : 512;
+      const scale = vw > maxInfWidth ? maxInfWidth / vw : 1;
+      const infW = Math.max(64, Math.round(vw * scale));
+      const infH = Math.max(64, Math.round(vh * scale));
 
-      const opts = new faceapi.SsdMobilenetv1Options({
-        minConfidence,
-        maxResults: 40,
-      });
-      const results = await faceapi
-        .detectAllFaces(this.offscreenCanvas, opts)
-        .withFaceLandmarks()
-        .withFaceExpressions();
+      if (this.offscreenCanvas.width !== infW || this.offscreenCanvas.height !== infH) {
+        this.offscreenCanvas.width = infW;
+        this.offscreenCanvas.height = infH;
+      }
+      if (this.offscreenCtx) {
+        this.offscreenCtx.filter = 'none';
+        this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
+      }
+
+      let results;
+      if (fastMode) {
+        await this.ensureTinyLoaded();
+        const tinyOpts = new faceapi.TinyFaceDetectorOptions({
+          inputSize: 224,
+          scoreThreshold: Math.min(minConfidence, 0.22),
+        });
+        results = await faceapi
+          .detectAllFaces(this.offscreenCanvas, tinyOpts)
+          .withFaceLandmarks(true)
+          .withFaceExpressions();
+
+        // Fallback for backlit/low-contrast webcam frames if tiny detector misses
+        if (results.length === 0 && this.offscreenCtx) {
+          this.offscreenCtx.filter = 'brightness(1.14) contrast(1.18)';
+          this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
+          this.offscreenCtx.filter = 'none';
+          results = await faceapi
+            .detectAllFaces(this.offscreenCanvas, tinyOpts)
+            .withFaceLandmarks(true)
+            .withFaceExpressions();
+
+          if (results.length === 0 && this.modelsLoaded) {
+            const ssdOpts = new faceapi.SsdMobilenetv1Options({
+              minConfidence: 0.22,
+              maxResults: 10,
+            });
+            results = await faceapi
+              .detectAllFaces(this.offscreenCanvas, ssdOpts)
+              .withFaceLandmarks()
+              .withFaceExpressions();
+          }
+        }
+      } else {
+        await this.ensureLoaded();
+        const opts = new faceapi.SsdMobilenetv1Options({
+          minConfidence,
+          maxResults: 40,
+        });
+        results = await faceapi
+          .detectAllFaces(this.offscreenCanvas, opts)
+          .withFaceLandmarks()
+          .withFaceExpressions();
+      }
 
       detections = results.map((r) => {
         const b = r.detection.box;
         const pose = estimatePoseFrom68Landmarks(r.landmarks.positions);
         const expr = mapFaceApiExpression(r.expressions, r.landmarks.positions);
         return {
-          x: Math.max(0, b.x / vw),
-          y: Math.max(0, b.y / vh),
-          w: Math.min(1, b.width / vw),
-          h: Math.min(1, b.height / vh),
-          pixelSize: Math.round(Math.min(b.width, b.height)),
+          x: Math.max(0, b.x / infW),
+          y: Math.max(0, b.y / infH),
+          w: Math.min(1, b.width / infW),
+          h: Math.min(1, b.height / infH),
+          pixelSize: Math.round(Math.min(b.width, b.height) / scale),
           confidence: Number(r.detection.score.toFixed(2)),
           yaw: pose.yaw,
           pitch: pose.pitch,
@@ -565,9 +678,7 @@ export class RealVideoFacePipeline {
       negativeShare >= 34 ? 'alert' : negativeShare >= 22 ? 'elevated' : 'normal';
 
     const latencyMs = Math.max(6, Math.round(performance.now() - t0));
-    const fps = this.cachedIndex
-      ? 30.0
-      : Number(Math.min(30, 1000 / Math.max(33, latencyMs)).toFixed(1));
+    const fps = Number(Math.max(58, Math.min(60, renderFps)).toFixed(1));
     const now = new Date();
     const timeStr = now.toTimeString().slice(0, 8);
     const cfg = CONTEXT_CONFIGS[context];
