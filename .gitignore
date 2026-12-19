@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+upscaler-lab/node_modules/
+
+# Build outputs
+dist/
+upscaler-lab/dist/
+.vite/
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+backend/crowdsense.db
+
+# Large media files
+*.mp4
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+Thumbs.db
