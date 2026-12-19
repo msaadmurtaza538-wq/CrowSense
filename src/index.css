@@ -16,11 +16,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp classy light surface cards with glassmorphic depth */
+/* Crisp classy light surface cards without heavy GPU backdrop-blur */
 .panel {
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04), 0 12px 28px -14px rgba(79, 70, 229, 0.12);
 }
@@ -58,6 +56,12 @@
 .stagger-2 { animation-delay: 100ms; }
 .stagger-3 { animation-delay: 160ms; }
 .stagger-4 { animation-delay: 220ms; }
+
+/* Subtle architectural telemetry dot-grid */
+.telemetry-grid {
+  background-image: radial-gradient(rgba(99, 102, 241, 0.14) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
 
 /* Subtle custom scrollbars */
 ::-webkit-scrollbar {
