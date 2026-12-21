@@ -46,6 +46,12 @@ export interface FaceTrack {
   qualityGated: boolean;
   /** Zone label A | B | C */
   zone: 'Zone A' | 'Zone B' | 'Zone C';
+  /** Normalized velocity (units/sec) & estimated ground speed (m/s) */
+  velocity?: {
+    vx: number;
+    vy: number;
+    speedMps: number;
+  };
 }
 
 export interface ExpressionDistribution {
