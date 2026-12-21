@@ -17,6 +17,9 @@ interface TrackState {
   y: number;
   w: number;
   h: number;
+  vx: number;
+  vy: number;
+  speedMps: number;
   pixelSize: number;
   confidence: number;
   yaw: number;
@@ -42,6 +45,7 @@ export interface CachedDetection {
   facingScreen: boolean;
   expression: ExpressionClass;
   exprConfidence: number;
+  hasExpr?: boolean;
 }
 
 export interface CachedKeyframe {
@@ -254,6 +258,10 @@ export class RealVideoFacePipeline {
   private offscreenCtx: CanvasRenderingContext2D | null;
   private tileCanvas: HTMLCanvasElement;
   private tileCtx: CanvasRenderingContext2D | null;
+  private thumbCanvas: HTMLCanvasElement;
+  private thumbCtx: CanvasRenderingContext2D | null;
+  private prevThumbData: Uint8ClampedArray | null = null;
+  private lastVideoTimeSec = -1;
   private cachedIndex: CachedVideoIndex | null = null;
 
   constructor() {
@@ -263,6 +271,12 @@ export class RealVideoFacePipeline {
     });
     this.tileCanvas = document.createElement('canvas');
     this.tileCtx = this.tileCanvas.getContext('2d', {
+      willReadFrequently: true,
+    });
+    this.thumbCanvas = document.createElement('canvas');
+    this.thumbCanvas.width = 32;
+    this.thumbCanvas.height = 18;
+    this.thumbCtx = this.thumbCanvas.getContext('2d', {
       willReadFrequently: true,
     });
   }
@@ -334,6 +348,37 @@ export class RealVideoFacePipeline {
     this.nextId = 101;
     this.uniqueImpressions = 0;
     this.frameIndex = 0;
+    this.prevThumbData = null;
+    this.lastVideoTimeSec = -1;
+  }
+
+  private detectSceneCut(video: HTMLVideoElement): boolean {
+    const t = video.currentTime;
+    const jumped =
+      this.lastVideoTimeSec >= 0 && Math.abs(t - this.lastVideoTimeSec) > 0.65;
+    this.lastVideoTimeSec = t;
+
+    if (!this.thumbCtx) return jumped;
+    this.thumbCtx.drawImage(video, 0, 0, 32, 18);
+    const curr = this.thumbCtx.getImageData(0, 0, 32, 18).data;
+
+    let sceneCut = jumped;
+    if (!sceneCut && this.prevThumbData) {
+      let diffSum = 0;
+      const len = curr.length;
+      for (let i = 0; i < len; i += 4) {
+        diffSum +=
+          Math.abs(curr[i] - this.prevThumbData[i]) +
+          Math.abs(curr[i + 1] - this.prevThumbData[i + 1]) +
+          Math.abs(curr[i + 2] - this.prevThumbData[i + 2]);
+      }
+      const meanDiff = diffSum / ((len / 4) * 3);
+      if (meanDiff > 24) {
+        sceneCut = true;
+      }
+    }
+    this.prevThumbData = new Uint8ClampedArray(curr);
+    return sceneCut;
   }
 
   /**
@@ -442,6 +487,11 @@ export class RealVideoFacePipeline {
     const t0 = performance.now();
     this.frameIndex += 1;
 
+    // Immediately clear stale tracks on video cut, seek, or loop
+    if (this.detectSceneCut(video)) {
+      this.tracks.clear();
+    }
+
     let detections: CachedDetection[] = [];
 
     if (this.cachedIndex && this.cachedIndex.keyframes.length > 0) {
@@ -459,10 +509,10 @@ export class RealVideoFacePipeline {
       }
       detections = best.detections;
     } else {
-      // Downscale frame for smooth real-time inference without freezing video playback
+      // Slow-GPU Turbo Pipeline: TinyFaceDetector (416 inputSize, 0.22 threshold) + 1-in-4 expression pass + SSD fallback
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      const maxInfWidth = fastMode ? 416 : 640;
+      const maxInfWidth = fastMode ? 416 : 512;
       const scale = vw > maxInfWidth ? maxInfWidth / vw : 1;
       const infW = Math.max(64, Math.round(vw * scale));
       const infH = Math.max(64, Math.round(vh * scale));
@@ -478,68 +528,121 @@ export class RealVideoFacePipeline {
 
       await this.ensureTinyLoaded();
       const tinyOpts = new faceapi.TinyFaceDetectorOptions({
-        inputSize: fastMode ? 224 : 416,
-        scoreThreshold: Math.min(minConfidence, 0.20),
+        inputSize: fastMode ? 320 : 416,
+        scoreThreshold: Math.min(minConfidence, fastMode ? 0.20 : 0.22),
       });
-      let results = await faceapi
-        .detectAllFaces(this.offscreenCanvas, tinyOpts)
-        .withFaceLandmarks(true)
-        .withFaceExpressions();
 
-      // Fallback for backlit/low-contrast webcam frames if tiny detector misses
-      if (fastMode && results.length === 0 && this.offscreenCtx) {
-        this.offscreenCtx.filter = 'brightness(1.14) contrast(1.18)';
-        this.offscreenCtx.drawImage(video, 0, 0, infW, infH);
-        this.offscreenCtx.filter = 'none';
-        results = await faceapi
+      const runExprPass = this.frameIndex % 4 === 1 || this.tracks.size === 0;
+      const rawDets: Array<CachedDetection & { hasExpr?: boolean }> = [];
+
+      if (runExprPass) {
+        let fullResults = await faceapi
           .detectAllFaces(this.offscreenCanvas, tinyOpts)
           .withFaceLandmarks(true)
           .withFaceExpressions();
 
-        if (results.length === 0 && this.modelsLoaded) {
+        // Fallback to SSD MobileNetV1 if TinyFaceDetector misses masked/crowd faces
+        if (fullResults.length === 0 && this.modelsLoaded) {
           const ssdOpts = new faceapi.SsdMobilenetv1Options({
-            minConfidence: 0.22,
-            maxResults: 10,
+            minConfidence: 0.26,
+            maxResults: 20,
           });
-          results = await faceapi
+          fullResults = await faceapi
             .detectAllFaces(this.offscreenCanvas, ssdOpts)
             .withFaceLandmarks()
             .withFaceExpressions();
         }
+
+        for (const r of fullResults) {
+          const b = r.detection.box;
+          const aspect = b.width / Math.max(1, b.height);
+          const origPx = Math.round(Math.min(b.width, b.height) / scale);
+          if (aspect < 0.45 || aspect > 1.55 || origPx < 16) continue;
+
+          const pose = estimatePoseFrom68Landmarks(r.landmarks.positions);
+          const expr = mapFaceApiExpression(r.expressions, r.landmarks.positions);
+          rawDets.push({
+            x: Math.max(0, b.x / infW),
+            y: Math.max(0, b.y / infH),
+            w: Math.min(1, b.width / infW),
+            h: Math.min(1, b.height / infH),
+            pixelSize: origPx,
+            confidence: Number(r.detection.score.toFixed(2)),
+            yaw: pose.yaw,
+            pitch: pose.pitch,
+            facingScreen: pose.facingScreen,
+            expression: expr.expression,
+            exprConfidence: expr.confidence,
+            hasExpr: true,
+          });
+        }
+      } else {
+        // Ultra-fast box-only pass (skips per-face landmark & expression CNNs for 3-4x higher FPS on slow GPUs)
+        let boxResults = await faceapi.detectAllFaces(this.offscreenCanvas, tinyOpts);
+        if (boxResults.length === 0 && this.modelsLoaded) {
+          const ssdOpts = new faceapi.SsdMobilenetv1Options({
+            minConfidence: 0.26,
+            maxResults: 20,
+          });
+          boxResults = await faceapi.detectAllFaces(this.offscreenCanvas, ssdOpts);
+        }
+        for (const det of boxResults) {
+          const b = det.box;
+          const aspect = b.width / Math.max(1, b.height);
+          const origPx = Math.round(Math.min(b.width, b.height) / scale);
+          if (aspect < 0.45 || aspect > 1.55 || origPx < 16) continue;
+
+          rawDets.push({
+            x: Math.max(0, b.x / infW),
+            y: Math.max(0, b.y / infH),
+            w: Math.min(1, b.width / infW),
+            h: Math.min(1, b.height / infH),
+            pixelSize: origPx,
+            confidence: Number(det.score.toFixed(2)),
+            yaw: 0,
+            pitch: 0,
+            facingScreen: true,
+            expression: 'Neutral',
+            exprConfidence: 0.75,
+            hasExpr: false,
+          });
+        }
       }
 
-      detections = results.map((r) => {
-        const b = r.detection.box;
-        const pose = estimatePoseFrom68Landmarks(r.landmarks.positions);
-        const expr = mapFaceApiExpression(r.expressions, r.landmarks.positions);
-        return {
-          x: Math.max(0, b.x / infW),
-          y: Math.max(0, b.y / infH),
-          w: Math.min(1, b.width / infW),
-          h: Math.min(1, b.height / infH),
-          pixelSize: Math.round(Math.min(b.width, b.height) / scale),
-          confidence: Number(r.detection.score.toFixed(2)),
-          yaw: pose.yaw,
-          pitch: pose.pitch,
-          facingScreen: pose.facingScreen,
-          expression: expr.expression,
-          exprConfidence: expr.confidence,
-        };
-      });
+      detections = nmsDetections(rawDets, 0.30);
     }
 
     const nowMs = performance.now();
+    const vidW = Math.max(1, video.videoWidth);
+    const vidH = Math.max(1, video.videoHeight);
 
-    // ByteTrack-style IOU tracking
+    // Motorway-style SORT / ByteTrack predictive association (IoU + velocity-predicted centroid)
     const unmatchedTracks = new Set(this.tracks.keys());
     const unmatchedDets = new Set(detections.map((_, idx) => idx));
 
     const pairs: { score: number; tid: string; idx: number }[] = [];
     for (const [tid, tr] of this.tracks.entries()) {
+      const dtSec = Math.min(0.8, Math.max(0.016, (nowMs - tr.lastSeenMs) / 1000));
+      const predBox = {
+        x: tr.x + tr.vx * dtSec,
+        y: tr.y + tr.vy * dtSec,
+        w: tr.w,
+        h: tr.h,
+      };
+      const predCx = predBox.x + predBox.w / 2;
+      const predCy = predBox.y + predBox.h / 2;
+
       detections.forEach((det, idx) => {
-        const score = iou(tr, det);
-        if (score >= 0.18) {
-          pairs.push({ score, tid, idx });
+        const iouScore = iou(predBox, det);
+        const detCx = det.x + det.w / 2;
+        const detCy = det.y + det.h / 2;
+        const dist = Math.hypot(detCx - predCx, detCy - predCy);
+        const maxRadius = Math.max(0.05, Math.max(predBox.w, det.w) * 1.45);
+        const proxScore = Math.max(0, 1 - dist / maxRadius);
+        const combined = iouScore * 0.65 + proxScore * 0.35;
+
+        if (iouScore >= 0.10 || dist <= maxRadius * 0.72) {
+          pairs.push({ score: combined, tid, idx });
         }
       });
     }
@@ -549,39 +652,66 @@ export class RealVideoFacePipeline {
       if (!unmatchedTracks.has(p.tid) || !unmatchedDets.has(p.idx)) continue;
       const det = detections[p.idx];
       const tr = this.tracks.get(p.tid)!;
+      const dtSec = Math.max(0.02, (nowMs - tr.lastSeenMs) / 1000);
+      const prevCx = tr.x + tr.w / 2;
+      const prevCy = tr.y + tr.h / 2;
+      const nextCx = det.x + det.w / 2;
+      const nextCy = det.y + det.h / 2;
+      const instVx = (nextCx - prevCx) / dtSec;
+      const instVy = (nextCy - prevCy) / dtSec;
+
+      // EMA velocity filter for smooth trajectory & speed capture
+      tr.vx = tr.vx * 0.55 + instVx * 0.45;
+      tr.vy = tr.vy * 0.55 + instVy * 0.45;
+
+      // Calibrate m/s using average human head height (~0.22 m)
+      const pxPerSec = Math.hypot(tr.vx * vidW, tr.vy * vidH);
+      const metersPerPx = 0.22 / Math.max(12, det.pixelSize);
+      const rawSpeed = pxPerSec * metersPerPx;
+      tr.speedMps = Number(Math.min(12.0, rawSpeed < 0.18 ? 0 : rawSpeed).toFixed(1));
+
       tr.x = det.x;
       tr.y = det.y;
       tr.w = det.w;
       tr.h = det.h;
       tr.pixelSize = det.pixelSize;
       tr.confidence = det.confidence;
-      tr.yaw = det.yaw;
-      tr.pitch = det.pitch;
-      tr.facingScreen = det.facingScreen;
-      tr.exprHistory = [...tr.exprHistory.slice(-2), det.expression];
-      const counts = new Map<ExpressionClass, number>();
-      tr.exprHistory.forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1));
-      let smoothed = det.expression;
-      let maxCount = 0;
-      counts.forEach((c, e) => {
-        if (c > maxCount || (c === maxCount && e !== 'Neutral')) {
-          maxCount = c;
-          smoothed = e;
-        }
-      });
-      tr.expression = smoothed;
-      tr.exprConfidence = det.exprConfidence;
+      if (det.hasExpr !== false) {
+        tr.yaw = det.yaw;
+        tr.pitch = det.pitch;
+        tr.facingScreen = det.facingScreen;
+        tr.exprHistory = [...tr.exprHistory.slice(-2), det.expression];
+        const counts = new Map<ExpressionClass, number>();
+        tr.exprHistory.forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1));
+        let smoothed = det.expression;
+        let maxCount = 0;
+        counts.forEach((c, e) => {
+          if (c > maxCount || (c === maxCount && e !== 'Neutral')) {
+            maxCount = c;
+            smoothed = e;
+          }
+        });
+        tr.expression = smoothed;
+        tr.exprConfidence = det.exprConfidence;
+      }
       tr.lastSeenMs = nowMs;
       tr.misses = 0;
       unmatchedTracks.delete(p.tid);
       unmatchedDets.delete(p.idx);
     }
 
+    // Drop unmatched tracks quickly (maxMisses = 2) so no ghost boxes linger
     for (const tid of unmatchedTracks) {
       const tr = this.tracks.get(tid)!;
       tr.misses += 1;
-      if (tr.misses > 3) {
+      if (tr.misses > 2) {
         this.tracks.delete(tid);
+      } else {
+        const dtSec = Math.min(0.18, Math.max(0.016, (nowMs - tr.lastSeenMs) / 1000));
+        tr.x = Math.max(0, Math.min(1 - tr.w, tr.x + tr.vx * dtSec));
+        tr.y = Math.max(0, Math.min(1 - tr.h, tr.y + tr.vy * dtSec));
+        tr.vx *= 0.8;
+        tr.vy *= 0.8;
       }
     }
 
@@ -592,6 +722,9 @@ export class RealVideoFacePipeline {
       this.tracks.set(tid, {
         trackId: tid,
         ...det,
+        vx: 0,
+        vy: 0,
+        speedMps: 0,
         firstSeenMs: nowMs,
         lastSeenMs: nowMs,
         misses: 0,
@@ -611,7 +744,7 @@ export class RealVideoFacePipeline {
     };
 
     const faceTracks: FaceTrack[] = Array.from(this.tracks.values()).map((tr) => {
-      const qualityGated = tr.pixelSize < 18 || tr.confidence < 0.25;
+      const qualityGated = tr.pixelSize < 16 || tr.confidence < 0.20;
       const expr: ExpressionClass = qualityGated ? 'Uncertain' : tr.expression;
       dist[expr] += 1;
       const cx = tr.x + tr.w / 2;
@@ -637,6 +770,11 @@ export class RealVideoFacePipeline {
         dwellSeconds: Math.max(1, Math.round((nowMs - tr.firstSeenMs) / 1000)),
         qualityGated,
         zone,
+        velocity: {
+          vx: tr.vx,
+          vy: tr.vy,
+          speedMps: tr.speedMps,
+        },
       };
     });
 
